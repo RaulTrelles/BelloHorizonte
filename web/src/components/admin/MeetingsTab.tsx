@@ -31,6 +31,8 @@ import { getSupabaseBrowserClient } from "@/lib/supabase";
 import type {
   AttendanceRealStatus,
   AttendanceResponse,
+  BoardTermRow,
+  FineRateScheduleRow,
   GroupMemberName,
   MeetingAgreement,
   MeetingAttendanceRow,
@@ -267,6 +269,56 @@ function toDatetimeLocalValue(iso: string | null): string {
   )}:${pad(d.getMinutes())}`;
 }
 
+const MONTH_OPTIONS = [
+  { value: "1", label: "Enero" },
+  { value: "2", label: "Febrero" },
+  { value: "3", label: "Marzo" },
+  { value: "4", label: "Abril" },
+  { value: "5", label: "Mayo" },
+  { value: "6", label: "Junio" },
+  { value: "7", label: "Julio" },
+  { value: "8", label: "Agosto" },
+  { value: "9", label: "Septiembre" },
+  { value: "10", label: "Octubre" },
+  { value: "11", label: "Noviembre" },
+  { value: "12", label: "Diciembre" },
+] as const;
+
+function getMeetingDateIsoPeru(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return new Date().toISOString().slice(0, 10);
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Lima",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(d);
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+}
+
+function getMeetingYearMonth(
+  iso: string
+): { year: string; month: string } | null {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Lima",
+      year: "numeric",
+      month: "numeric",
+    }).formatToParts(d);
+    const year = parts.find((p) => p.type === "year")?.value;
+    const month = parts.find((p) => p.type === "month")?.value;
+    if (year && month) return { year, month };
+  } catch {
+    // Fallback a fecha local
+  }
+  return { year: String(d.getFullYear()), month: String(d.getMonth() + 1) };
+}
+
 export function MeetingsTab({
   groupId,
   groupName,
@@ -277,12 +329,19 @@ export function MeetingsTab({
   const [selectedMeetingId, setSelectedMeetingId] = useState<string | null>(
     null
   );
+  const [filterYear, setFilterYear] = useState<string>("all");
+  const [filterMonth, setFilterMonth] = useState<string>("all");
+  const filterInitializedRef = useRef(false);
   const [memberNames, setMemberNames] = useState<Record<string, string>>({});
 
   // Detalle de la reunión seleccionada
   const [attendance, setAttendance] = useState<MeetingAttendanceRow[]>([]);
   const [rosterList, setRosterList] = useState<RosterRow[]>([]);
-  const [fineAmountInput, setFineAmountInput] = useState<string>("20");
+  const [boardTerms, setBoardTerms] = useState<BoardTermRow[]>([]);
+  const [fineSchedules, setFineSchedules] = useState<FineRateScheduleRow[]>([]);
+  const [activeScheduleRef, setActiveScheduleRef] = useState<string | null>(null);
+  const [fineDirigenteInput, setFineDirigenteInput] = useState<string>("50");
+  const [fineVecinoInput, setFineVecinoInput] = useState<string>("30");
   const [attendanceDrafts, setAttendanceDrafts] = useState<
     Record<
       string,
@@ -297,6 +356,7 @@ export function MeetingsTab({
   const [attendanceFeedback, setAttendanceFeedback] = useState<string | null>(
     null
   );
+  const [meetingFinesTotal, setMeetingFinesTotal] = useState<number>(0);
   const [recordings, setRecordings] = useState<RecordingRow[]>([]);
   const [transcriptsByRec, setTranscriptsByRec] = useState<
     Record<string, TranscriptRow[]>
@@ -373,6 +433,15 @@ export function MeetingsTab({
       const list = (meetingsRes.data ?? []) as MeetingRow[];
       setMeetings(list);
 
+      if (!filterInitializedRef.current && list.length > 0) {
+        const latest = getMeetingYearMonth(list[0].fecha);
+        if (latest) {
+          setFilterYear(latest.year);
+          setFilterMonth(latest.month);
+        }
+        filterInitializedRef.current = true;
+      }
+
       const namesMap: Record<string, string> = {};
       if (!namesRes.error && Array.isArray(namesRes.data)) {
         for (const item of namesRes.data as GroupMemberName[]) {
@@ -436,15 +505,48 @@ export function MeetingsTab({
       setAttendance((attRes.data ?? []) as MeetingAttendanceRow[]);
       setAttendanceDrafts({});
 
-      // Cargar padrón activo para poder pasar lista a todos los vecinos (incluso sin app)
-      const { data: rData } = await supabase
-        .from("association_roster")
-        .select("*")
-        .eq("group_id", groupId)
-        .eq("estado", "activo")
-        .order("apellidos_nombres", { ascending: true });
-      if (Array.isArray(rData)) {
-        setRosterList(rData as RosterRow[]);
+      // Cargar padrón activo, períodos directivos, tarifario histórico y total real de multas
+      const [rosterRes, finesRes, termsRes, schedRes] = await Promise.all([
+        supabase
+          .from("association_roster")
+          .select("*")
+          .eq("group_id", groupId)
+          .eq("estado", "activo")
+          .order("apellidos_nombres", { ascending: true }),
+        supabase
+          .from("attendance_fines")
+          .select("monto, estado")
+          .eq("meeting_id", meetingId)
+          .in("estado", ["propuesta", "aprobada"]),
+        supabase
+          .from("board_terms")
+          .select("*")
+          .eq("group_id", groupId)
+          .eq("activo", true),
+        supabase
+          .from("fine_rate_schedules")
+          .select("*")
+          .eq("group_id", groupId)
+          .eq("activo", true)
+          .order("vigente_desde", { ascending: false }),
+      ]);
+      if (Array.isArray(rosterRes.data)) {
+        setRosterList(rosterRes.data as RosterRow[]);
+      }
+      if (Array.isArray(termsRes.data)) {
+        setBoardTerms(termsRes.data as BoardTermRow[]);
+      }
+      if (Array.isArray(schedRes.data)) {
+        setFineSchedules(schedRes.data as FineRateScheduleRow[]);
+      }
+      if (Array.isArray(finesRes.data)) {
+        const sumFines = (finesRes.data as { monto: number }[]).reduce(
+          (acc, f) => acc + Number(f.monto || 0),
+          0
+        );
+        setMeetingFinesTotal(sumFines);
+      } else {
+        setMeetingFinesTotal(0);
       }
 
       const recRows = (recRes.data ?? []) as RecordingRow[];
@@ -536,10 +638,71 @@ export function MeetingsTab({
     }
   }, [selectedMeetingId, loadMeetingDetail]);
 
+  const availableYears = useMemo(() => {
+    const years = new Set<string>();
+    for (const m of meetings) {
+      const ym = getMeetingYearMonth(m.fecha);
+      if (ym) years.add(ym.year);
+    }
+    return Array.from(years).sort((a, b) => Number(b) - Number(a));
+  }, [meetings]);
+
+  const latestYearMonth = useMemo(() => {
+    if (meetings.length === 0) return null;
+    return getMeetingYearMonth(meetings[0].fecha);
+  }, [meetings]);
+
+  const filteredMeetings = useMemo(() => {
+    return meetings.filter((m) => {
+      const ym = getMeetingYearMonth(m.fecha);
+      if (!ym) return true;
+      if (filterYear !== "all" && ym.year !== filterYear) return false;
+      if (filterMonth !== "all" && ym.month !== filterMonth) return false;
+      return true;
+    });
+  }, [meetings, filterYear, filterMonth]);
+
+  useEffect(() => {
+    if (filteredMeetings.length === 0) {
+      if (selectedMeetingId !== null) setSelectedMeetingId(null);
+      return;
+    }
+    if (
+      !selectedMeetingId ||
+      !filteredMeetings.some((m) => m.id === selectedMeetingId)
+    ) {
+      setSelectedMeetingId(filteredMeetings[0].id);
+    }
+  }, [filteredMeetings, selectedMeetingId]);
+
   const selectedMeeting = useMemo(
     () => meetings.find((m) => m.id === selectedMeetingId) ?? null,
     [meetings, selectedMeetingId]
   );
+
+  // Precargar tarifa histórica vigente para la fecha de la reunión seleccionada
+  useEffect(() => {
+    if (!selectedMeeting) return;
+    const meetingDateIso = getMeetingDateIsoPeru(selectedMeeting.fecha);
+    const matched = fineSchedules.find(
+      (s) =>
+        s.activo &&
+        s.vigente_desde <= meetingDateIso &&
+        (!s.vigente_hasta || s.vigente_hasta >= meetingDateIso)
+    );
+    if (matched) {
+      setFineDirigenteInput(String(matched.monto_dirigente));
+      setFineVecinoInput(String(matched.monto_vecino));
+      setActiveScheduleRef(
+        matched.acuerdo_referencia ||
+          `Tramo vigente desde ${matched.vigente_desde}`
+      );
+    } else {
+      setFineDirigenteInput("50");
+      setFineVecinoInput("30");
+      setActiveScheduleRef(null);
+    }
+  }, [selectedMeeting, fineSchedules]);
 
   const structured = useMemo(
     () => parseStructuredMinute(minuteContent),
@@ -587,6 +750,11 @@ export function MeetingsTab({
       setShowCreateForm(false);
       setSuccessMsg("Reunión convocada correctamente.");
       await loadMeetingsList();
+      const createdYm = getMeetingYearMonth(isoDate);
+      if (createdYm) {
+        setFilterYear(createdYm.year);
+        setFilterMonth(createdYm.month);
+      }
       if (data?.id) {
         setSelectedMeetingId(data.id as string);
       }
@@ -660,9 +828,11 @@ export function MeetingsTab({
     setErrorMsg(null);
     setAttendanceFeedback(null);
     try {
-      const parsedFine = Math.max(0, Number(fineAmountInput) || 20);
+      const parsedDirigente = Math.max(0, Number(fineDirigenteInput) || 50);
+      const parsedVecino = Math.max(0, Number(fineVecinoInput) || 30);
       let chargedCount = 0;
       let proposedCount = 0;
+      let totalAppliedFines = 0;
 
       const results = await Promise.all(
         entries.map(async ([, draft]) => {
@@ -674,7 +844,11 @@ export function MeetingsTab({
               p_roster_id: draft.rosterId,
               p_estado_asistencia: draft.estado,
               p_monto_multa:
-                draft.estado === "falta_injustificada" ? parsedFine : null,
+                draft.estado === "falta_injustificada" ? parsedVecino : null,
+              p_monto_dirigente:
+                draft.estado === "falta_injustificada" ? parsedDirigente : null,
+              p_monto_vecino:
+                draft.estado === "falta_injustificada" ? parsedVecino : null,
             }
           );
           if (error) throw error;
@@ -686,8 +860,10 @@ export function MeetingsTab({
         const res = item.data as {
           charged_directly?: boolean;
           fine_status?: string | null;
+          monto_aplicado?: number | null;
         } | null;
         if (item.draft.estado === "falta_injustificada") {
+          totalAppliedFines += Number(res?.monto_aplicado || 0);
           if (res?.charged_directly) chargedCount++;
           else if (res?.fine_status === "propuesta") proposedCount++;
         }
@@ -698,9 +874,9 @@ export function MeetingsTab({
 
       const fineSummary =
         chargedCount > 0
-          ? ` (${chargedCount} multa(s) de S/ ${parsedFine.toFixed(2)} cargadas al Estado de Cuenta).`
+          ? ` (${chargedCount} multa(s) por un total de S/ ${totalAppliedFines.toFixed(2)} cargadas al Estado de Cuenta).`
           : proposedCount > 0
-          ? ` (${proposedCount} multa(s) propuestas para aprobación).`
+          ? ` (${proposedCount} multa(s) por S/ ${totalAppliedFines.toFixed(2)} propuestas para aprobación).`
           : ".";
       setAttendanceFeedback(
         `Se guardaron ${entries.length} registros de asistencia${fineSummary}`
@@ -1067,14 +1243,31 @@ export function MeetingsTab({
   }
 
   const attendanceCounts = useMemo(() => {
+    const getStatus = (a: MeetingAttendanceRow): AttendanceRealStatus =>
+      a.estado_asistencia ?? (a.asistio ? "asistio" : "pendiente");
+    const asistio = attendance.filter((a) => getStatus(a) === "asistio").length;
+    const justificadas = attendance.filter(
+      (a) => getStatus(a) === "falta_justificada"
+    ).length;
+    const injustificadas = attendance.filter(
+      (a) => getStatus(a) === "falta_injustificada"
+    ).length;
+    const totalPadron = Math.max(attendance.length, rosterList.length);
+    const pendientes = Math.max(
+      0,
+      totalPadron - asistio - justificadas - injustificadas
+    );
     return {
       asistire: attendance.filter((a) => a.respuesta === "asistire").length,
       no_asistire: attendance.filter((a) => a.respuesta === "no_asistire")
         .length,
-      pendiente: attendance.filter((a) => a.respuesta === "pendiente").length,
-      asistio: attendance.filter((a) => a.asistio).length,
+      pendiente: pendientes,
+      asistio,
+      justificadas,
+      injustificadas,
+      totalPadron,
     };
-  }, [attendance]);
+  }, [attendance, rosterList.length]);
 
   const activeAudioCount = useMemo(
     () => recordings.filter((r) => r.estado !== "eliminado").length,
@@ -1262,14 +1455,82 @@ export function MeetingsTab({
           </form>
         )}
 
+        {/* Barra de filtros por año y mes (por defecto carga el último mes) */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
+              <CalendarDays className="h-3.5 w-3.5 text-brand-700" />
+              Periodo:
+            </span>
+            <select
+              aria-label="Filtrar reuniones por año"
+              value={filterYear}
+              onChange={(e) => setFilterYear(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+            >
+              <option value="all">Todos los años</option>
+              {availableYears.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filtrar reuniones por mes"
+              value={filterMonth}
+              onChange={(e) => setFilterMonth(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+            >
+              <option value="all">Todos los meses</option>
+              {MONTH_OPTIONS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            {latestYearMonth &&
+              (filterYear !== latestYearMonth.year ||
+                filterMonth !== latestYearMonth.month) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterYear(latestYearMonth.year);
+                    setFilterMonth(latestYearMonth.month);
+                  }}
+                  className="rounded-lg border border-brand-200 bg-brand-50 px-2.5 py-1.5 text-xs font-semibold text-brand-800 transition hover:bg-brand-100"
+                >
+                  Último mes
+                </button>
+              )}
+            {(filterYear !== "all" || filterMonth !== "all") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterYear("all");
+                  setFilterMonth("all");
+                }}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+              >
+                Ver todas
+              </button>
+            )}
+          </div>
+          <span className="text-xs font-medium text-slate-500">
+            Mostrando{" "}
+            <strong className="text-slate-800">{filteredMeetings.length}</strong>{" "}
+            de <strong className="text-slate-800">{meetings.length}</strong>{" "}
+            reuniones
+          </span>
+        </div>
+
         {/* Layout principal: Lista de reuniones + Detalle */}
         <div className="grid gap-6 lg:grid-cols-12">
-          {/* Columna izquierda: listado de reuniones */}
+          {/* Columna izquierda: listado de reuniones con scroll independiente */}
           <div className="lg:col-span-4">
             <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               <div className="border-b border-slate-200 px-4 py-3">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                  Reuniones ({meetings.length})
+                  Reuniones ({filteredMeetings.length})
                 </h3>
               </div>
 
@@ -1289,9 +1550,26 @@ export function MeetingsTab({
                     reunión&rdquo;.
                   </p>
                 </div>
+              ) : filteredMeetings.length === 0 ? (
+                <div className="p-8 text-center">
+                  <CalendarDays className="mx-auto h-8 w-8 text-slate-400" />
+                  <p className="mt-2 text-sm font-medium text-slate-700">
+                    No hay reuniones en este periodo
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterYear("all");
+                      setFilterMonth("all");
+                    }}
+                    className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-800 transition hover:bg-brand-100"
+                  >
+                    Ver todas las reuniones
+                  </button>
+                </div>
               ) : (
-                <div className="divide-y divide-slate-200">
-                  {meetings.map((m) => {
+                <div className="max-h-[70vh] overflow-y-auto divide-y divide-slate-200">
+                  {filteredMeetings.map((m) => {
                     const active = m.id === selectedMeetingId;
                     const meta = MEETING_STATUS_META[m.estado];
                     return (
@@ -1421,42 +1699,94 @@ export function MeetingsTab({
                     <div className="flex items-center gap-2">
                       <Users className="h-5 w-5 text-brand-700" />
                       <h4 className="text-sm font-bold text-slate-900">
-                        Lista de Asistencia ({attendance.length})
+                        Lista de Asistencia ({attendanceCounts.totalPadron})
                       </h4>
-                    </div>
-
-                    <div className="flex flex-wrap gap-2 text-xs">
-                      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-700">
-                        Asistiré: {attendanceCounts.asistire}
-                      </span>
-                      <span className="rounded-full bg-red-50 px-2.5 py-0.5 font-semibold text-red-700">
-                        No asistiré: {attendanceCounts.no_asistire}
-                      </span>
-                      <span className="rounded-full bg-brand-50 px-2.5 py-0.5 font-semibold text-brand-800">
-                        Presentes: {attendanceCounts.asistio}
-                      </span>
                     </div>
                   </div>
 
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-950 border border-amber-200">
-                    <span>
-                      Al marcar <strong>Falta injustificada</strong>, se genera
-                      la multa automáticamente{" "}
+                  {/* Resumen de asistencia y total de multas de la reunión */}
+                  <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2">
+                      <p className="text-[11px] font-semibold text-emerald-800">
+                        Asistieron
+                      </p>
+                      <p className="text-lg font-extrabold text-emerald-700">
+                        {attendanceCounts.asistio}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2">
+                      <p className="text-[11px] font-semibold text-amber-800">
+                        Faltas justificadas
+                      </p>
+                      <p className="text-lg font-extrabold text-amber-700">
+                        {attendanceCounts.justificadas}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-red-200 bg-red-50/70 px-3 py-2">
+                      <p className="text-[11px] font-semibold text-red-800">
+                        Faltas injustificadas
+                      </p>
+                      <p className="text-lg font-extrabold text-red-700">
+                        {attendanceCounts.injustificadas}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                      <p className="text-[11px] font-semibold text-slate-600">
+                        Sin marcar
+                      </p>
+                      <p className="text-lg font-extrabold text-slate-700">
+                        {attendanceCounts.pendiente}
+                      </p>
+                    </div>
+                    <div className="col-span-2 rounded-xl border border-brand-200 bg-brand-50/70 px-3 py-2 sm:col-span-1">
+                      <p className="text-[11px] font-semibold text-brand-800">
+                        Total multas
+                      </p>
+                      <p className="text-lg font-extrabold text-brand-900">
+                        S/ {meetingFinesTotal.toFixed(2)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-950">
+                    <span className="max-w-xl">
+                      Al marcar <strong>Falta injustificada</strong>, se aplica
+                      automáticamente multa de <strong>Dirigente</strong> (si
+                      tiene mandato vigente en la fecha de esta reunión) o de{" "}
+                      <strong>Vecino</strong>{" "}
                       {currentRole === "tesorero" || currentRole === "admin"
-                        ? "(se carga directamente al Estado de Cuenta del vecino)."
+                        ? "y se carga directamente al Estado de Cuenta."
                         : "(queda propuesta para Tesorería/Presidenta)."}
+                      {activeScheduleRef && (
+                        <span className="mt-1 block text-[11px] font-medium text-amber-800">
+                          Tarifario aplicado: {activeScheduleRef}
+                        </span>
+                      )}
                     </span>
-                    <label className="inline-flex items-center gap-1.5 font-semibold">
-                      Multa S/:
-                      <input
-                        type="number"
-                        min="0"
-                        step="1"
-                        value={fineAmountInput}
-                        onChange={(e) => setFineAmountInput(e.target.value)}
-                        className="w-20 rounded-lg border border-amber-300 bg-white px-2 py-1 text-xs font-bold text-slate-900"
-                      />
-                    </label>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="inline-flex items-center gap-1.5 font-semibold">
+                        Dirigente S/:
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={fineDirigenteInput}
+                          onChange={(e) => setFineDirigenteInput(e.target.value)}
+                          className="w-16 rounded-lg border border-amber-300 bg-white px-2 py-1 text-xs font-bold text-slate-900"
+                        />
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 font-semibold">
+                        Vecino S/:
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={fineVecinoInput}
+                          onChange={(e) => setFineVecinoInput(e.target.value)}
+                          className="w-16 rounded-lg border border-amber-300 bg-white px-2 py-1 text-xs font-bold text-slate-900"
+                        />
+                      </label>
+                    </div>
                   </div>
 
                   {attendanceFeedback && (
@@ -1604,6 +1934,18 @@ export function MeetingsTab({
                             const displayedStatus =
                               draft?.estado ?? item.estadoReal;
                             const isModified = Boolean(draft);
+                            const meetingDateIso = getMeetingDateIsoPeru(
+                              selectedMeeting.fecha
+                            );
+                            const activeTerm = boardTerms.find(
+                              (bt) =>
+                                bt.activo &&
+                                meetingDateIso >= bt.fecha_inicio &&
+                                meetingDateIso <= bt.fecha_fin &&
+                                ((item.userId && bt.user_id === item.userId) ||
+                                  (item.rosterId &&
+                                    bt.roster_id === item.rosterId))
+                            );
 
                             return (
                               <div
@@ -1616,6 +1958,16 @@ export function MeetingsTab({
                                   <span className="font-medium text-slate-900">
                                     {item.nombre}
                                   </span>
+                                  {activeTerm ? (
+                                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                      Dirigente ({activeTerm.cargo}) · S/{" "}
+                                      {fineDirigenteInput || "50"}
+                                    </span>
+                                  ) : (
+                                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                                      Vecino · S/ {fineVecinoInput || "30"}
+                                    </span>
+                                  )}
                                   {item.isPadron && (
                                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
                                       Padrón

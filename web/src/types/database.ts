@@ -166,6 +166,8 @@ export interface MeetingRow {
   agenda: string | null;
   estado: MeetingStatus;
   monto_multa_inasistencia?: number;
+  monto_multa_dirigente?: number;
+  monto_multa_vecino?: number;
   created_by: string | null;
   created_at: string;
 }
@@ -253,6 +255,35 @@ export interface RosterRow {
   linked_at: string | null;
   estado: "activo" | "retirado";
   created_at: string;
+}
+
+export interface BoardTermRow {
+  id: string;
+  group_id: string;
+  user_id: string | null;
+  roster_id: string | null;
+  cargo: string;
+  fecha_inicio: string;
+  fecha_fin: string;
+  activo: boolean;
+  notas: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FineRateScheduleRow {
+  id: string;
+  group_id: string;
+  vigente_desde: string;
+  vigente_hasta: string | null;
+  monto_dirigente: number;
+  monto_vecino: number;
+  acuerdo_referencia: string | null;
+  activo: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export type ProjectCategory = string;

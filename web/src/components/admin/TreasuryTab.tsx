@@ -19,11 +19,45 @@ import type {
   AttendanceFineRow,
   FeeConceptRow,
   FeeConceptType,
+  FineRateScheduleRow,
   MeetingRow,
   MemberChargeRow,
   MemberRole,
   ProjectProgressRow,
 } from "@/types/database";
+
+function todayIsoPeru(): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Lima",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function formatDateOnlyPE(isoDate: string): string {
+  const parts = isoDate.split("-");
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+function findRateForDate(
+  schedules: FineRateScheduleRow[],
+  isoDate: string
+): FineRateScheduleRow | null {
+  return (
+    schedules.find(
+      (s) =>
+        s.activo &&
+        s.vigente_desde <= isoDate &&
+        (!s.vigente_hasta || s.vigente_hasta >= isoDate)
+    ) ?? null
+  );
+}
 
 interface TreasuryTabProps {
   groupId: string;
@@ -50,6 +84,7 @@ export function TreasuryTab({
   const [concepts, setConcepts] = useState<FeeConceptRow[]>([]);
   const [charges, setCharges] = useState<MemberChargeRow[]>([]);
   const [fines, setFines] = useState<AttendanceFineRow[]>([]);
+  const [fineSchedules, setFineSchedules] = useState<FineRateScheduleRow[]>([]);
   const [projects, setProjects] = useState<ProjectProgressRow[]>([]);
   const [meetings, setMeetings] = useState<MeetingRow[]>([]);
   const [memberNames, setMemberNames] = useState<Record<string, string>>({});
@@ -67,9 +102,18 @@ export function TreasuryTab({
   const [feeDueDate, setFeeDueDate] = useState("");
   const [feeProjectId, setFeeProjectId] = useState("");
 
-  // Proponer multas por inasistencia
+  // Proponer multas por inasistencia (Dirigente S/ 50, Vecino S/ 30)
   const [fineMeetingId, setFineMeetingId] = useState("");
-  const [fineAmount, setFineAmount] = useState("20");
+  const [fineDirigenteAmount, setFineDirigenteAmount] = useState("50");
+  const [fineAmount, setFineAmount] = useState("30");
+
+  // Nuevo tramo en Tarifario Histórico de Multas
+  const [schedFrom, setSchedFrom] = useState(() => todayIsoPeru());
+  const [schedTo, setSchedTo] = useState("");
+  const [schedDirigente, setSchedDirigente] = useState("50");
+  const [schedVecino, setSchedVecino] = useState("30");
+  const [schedRef, setSchedRef] = useState("");
+  const [savingSchedule, setSavingSchedule] = useState(false);
 
   const loadData = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
@@ -78,13 +122,26 @@ export function TreasuryTab({
     setErrorMsg(null);
 
     try {
-      // 1. Mi Estado de Cuenta (todos los socios activos)
-      const { data: stmtData, error: stmtErr } = await supabase.rpc(
-        "get_my_account_statement",
-        { p_group_id: groupId }
-      );
-      if (stmtErr) throw stmtErr;
-      setMyStatement((stmtData ?? []) as AccountStatementRow[]);
+      // 1. Mi Estado de Cuenta y Tarifario Histórico de Multas (visibles para socios activos)
+      const [stmtRes, schedRes] = await Promise.all([
+        supabase.rpc("get_my_account_statement", { p_group_id: groupId }),
+        supabase
+          .from("fine_rate_schedules")
+          .select("*")
+          .eq("group_id", groupId)
+          .order("vigente_desde", { ascending: false }),
+      ]);
+      if (stmtRes.error) throw stmtRes.error;
+      setMyStatement((stmtRes.data ?? []) as AccountStatementRow[]);
+      if (!schedRes.error && Array.isArray(schedRes.data)) {
+        const list = schedRes.data as FineRateScheduleRow[];
+        setFineSchedules(list);
+        const currentRate = findRateForDate(list, todayIsoPeru());
+        if (currentRate) {
+          setFineDirigenteAmount(String(currentRate.monto_dirigente));
+          setFineAmount(String(currentRate.monto_vecino));
+        }
+      }
 
       if (!canViewGroupTreasury) {
         setLoading(false);
@@ -264,11 +321,84 @@ export function TreasuryTab({
     await loadData();
   }
 
+  async function handleAddFineSchedule(e: React.FormEvent) {
+    e.preventDefault();
+    if (!canViewGroupTreasury) return;
+    const mDir = Number(schedDirigente);
+    const mVec = Number(schedVecino);
+    if (!schedFrom || Number.isNaN(mDir) || mDir < 0 || Number.isNaN(mVec) || mVec < 0) {
+      setErrorMsg("Completa fecha de vigencia y montos válidos para el tramo.");
+      return;
+    }
+    if (schedTo && schedTo < schedFrom) {
+      setErrorMsg("La fecha fin del tramo debe ser mayor o igual a la fecha de inicio.");
+      return;
+    }
+
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+    setSavingSchedule(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    try {
+      const { error } = await supabase.from("fine_rate_schedules").insert({
+        group_id: groupId,
+        vigente_desde: schedFrom,
+        vigente_hasta: schedTo || null,
+        monto_dirigente: mDir,
+        monto_vecino: mVec,
+        acuerdo_referencia: schedRef.trim() || null,
+        activo: true,
+        created_by: currentUserId,
+      });
+      if (error) throw error;
+      setSchedTo("");
+      setSchedRef("");
+      setInfoMsg(
+        `Nuevo tramo de multas registrado desde ${formatDateOnlyPE(schedFrom)} (Dirigente S/ ${mDir.toFixed(2)}, Vecino S/ ${mVec.toFixed(2)}).`
+      );
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "No se pudo guardar el tramo de multas."
+      );
+    } finally {
+      setSavingSchedule(false);
+    }
+  }
+
+  async function handleDeleteFineSchedule(id: string) {
+    if (!canViewGroupTreasury) return;
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+    setErrorMsg(null);
+    const { error } = await supabase
+      .from("fine_rate_schedules")
+      .delete()
+      .eq("id", id);
+    if (error) {
+      setErrorMsg(error.message);
+      return;
+    }
+    setInfoMsg("Tramo de tarifario eliminado.");
+    await loadData();
+  }
+
   async function handleProposeFines(e: React.FormEvent) {
     e.preventDefault();
     if (!canCollectPayments || !fineMeetingId) return;
     const monto = Number(fineAmount);
-    if (Number.isNaN(monto) || monto <= 0) return;
+    const montoDirigente = Number(fineDirigenteAmount);
+    if (
+      Number.isNaN(monto) ||
+      monto <= 0 ||
+      Number.isNaN(montoDirigente) ||
+      montoDirigente <= 0
+    ) {
+      return;
+    }
 
     const supabase = getSupabaseBrowserClient();
     if (!supabase) return;
@@ -280,6 +410,7 @@ export function TreasuryTab({
         p_meeting_id: fineMeetingId,
         p_monto: monto,
         p_motivo: "Inasistencia a reunión convocada",
+        p_monto_dirigente: montoDirigente,
       });
       if (error) throw error;
       setInfoMsg(
@@ -573,7 +704,22 @@ export function TreasuryTab({
                 <select
                   required
                   value={fineMeetingId}
-                  onChange={(e) => setFineMeetingId(e.target.value)}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setFineMeetingId(id);
+                    const mtg = meetings.find((m) => m.id === id);
+                    if (mtg) {
+                      const dIso = new Date(mtg.fecha)
+                        .toLocaleDateString("en-CA", {
+                          timeZone: "America/Lima",
+                        });
+                      const rate = findRateForDate(fineSchedules, dIso);
+                      if (rate) {
+                        setFineDirigenteAmount(String(rate.monto_dirigente));
+                        setFineAmount(String(rate.monto_vecino));
+                      }
+                    }
+                  }}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                 >
                   <option value="">Selecciona una reunión…</option>
@@ -583,16 +729,34 @@ export function TreasuryTab({
                     </option>
                   ))}
                 </select>
-                <input
-                  required
-                  type="number"
-                  min="1"
-                  step="0.01"
-                  value={fineAmount}
-                  onChange={(e) => setFineAmount(e.target.value)}
-                  placeholder="Monto multa por inasistencia (S/)"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="block text-[11px] font-semibold text-slate-600">
+                    Multa Dirigente (S/)
+                    <input
+                      required
+                      type="number"
+                      min="1"
+                      step="0.01"
+                      value={fineDirigenteAmount}
+                      onChange={(e) => setFineDirigenteAmount(e.target.value)}
+                      placeholder="50"
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                    />
+                  </label>
+                  <label className="block text-[11px] font-semibold text-slate-600">
+                    Multa Vecino (S/)
+                    <input
+                      required
+                      type="number"
+                      min="1"
+                      step="0.01"
+                      value={fineAmount}
+                      onChange={(e) => setFineAmount(e.target.value)}
+                      placeholder="30"
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                    />
+                  </label>
+                </div>
                 <button
                   type="submit"
                   disabled={saving || !fineMeetingId}
@@ -603,6 +767,162 @@ export function TreasuryTab({
               </form>
             </div>
           )}
+
+          {/* Tarifario Histórico de Multas por Acuerdos de Junta de Vecinos */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h3 className="text-sm font-bold text-slate-900">
+              Tarifario Histórico de Multas por Acuerdos ({fineSchedules.length})
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Parametriza los montos por tramos de fecha según acuerdos de la
+              Junta de Vecinos. Cada reunión aplica automáticamente el tramo
+              vigente en su fecha.
+            </p>
+
+            {canViewGroupTreasury && (
+              <form
+                onSubmit={handleAddFineSchedule}
+                className="mt-4 grid gap-2.5 rounded-xl border border-amber-200 bg-amber-50/40 p-3.5 sm:grid-cols-12"
+              >
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Desde *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={schedFrom}
+                    onChange={(e) => setSchedFrom(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Hasta (opc.)
+                  </label>
+                  <input
+                    type="date"
+                    value={schedTo}
+                    onChange={(e) => setSchedTo(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Dirigente S/
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min="0"
+                    step="0.5"
+                    value={schedDirigente}
+                    onChange={(e) => setSchedDirigente(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-bold"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Vecino S/
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min="0"
+                    step="0.5"
+                    value={schedVecino}
+                    onChange={(e) => setSchedVecino(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-bold"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Acuerdo / Acta
+                  </label>
+                  <input
+                    type="text"
+                    value={schedRef}
+                    onChange={(e) => setSchedRef(e.target.value)}
+                    placeholder="Ej. Acta Nov 2026"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                  />
+                </div>
+                <div className="flex items-end sm:col-span-2">
+                  <button
+                    type="submit"
+                    disabled={savingSchedule}
+                    className="w-full rounded-lg bg-brand-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-800 disabled:opacity-50"
+                  >
+                    {savingSchedule ? "Guardando..." : "+ Nuevo tramo"}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {fineSchedules.length === 0 ? (
+              <p className="mt-3 text-xs text-slate-500">
+                No hay tramos configurados todavía.
+              </p>
+            ) : (
+              <div className="mt-3 divide-y divide-slate-100">
+                {fineSchedules.map((s) => {
+                  const today = todayIsoPeru();
+                  const isCurrent =
+                    s.activo &&
+                    s.vigente_desde <= today &&
+                    (!s.vigente_hasta || s.vigente_hasta >= today);
+                  return (
+                    <div
+                      key={s.id}
+                      className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900">
+                            Desde {formatDateOnlyPE(s.vigente_desde)}{" "}
+                            {s.vigente_hasta
+                              ? `hasta ${formatDateOnlyPE(s.vigente_hasta)}`
+                              : "(vigente hasta nuevo acuerdo)"}
+                          </span>
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                            Dirigente: S/ {Number(s.monto_dirigente).toFixed(2)}
+                          </span>
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                            Vecino: S/ {Number(s.monto_vecino).toFixed(2)}
+                          </span>
+                        </div>
+                        {s.acuerdo_referencia && (
+                          <p className="text-[11px] text-slate-500">
+                            {s.acuerdo_referencia}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            isCurrent
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-slate-100 text-slate-600"
+                          }`}
+                        >
+                          {isCurrent ? "Vigente" : "Histórico"}
+                        </span>
+                        {canViewGroupTreasury && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteFineSchedule(s.id)}
+                            className="rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            Eliminar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           {/* Bandeja de Multas por Inasistencia */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
