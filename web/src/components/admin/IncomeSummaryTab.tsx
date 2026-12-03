@@ -18,6 +18,8 @@ import {
   Receipt,
   CalendarDays,
   Users,
+  Printer,
+  FileSpreadsheet,
 } from "lucide-react";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import type {
@@ -26,6 +28,11 @@ import type {
   MemberRole,
 } from "@/types/database";
 import { formatDateTimePE } from "@/lib/format";
+import {
+  exportStatementToExcel,
+  printStatementPdf,
+  type StatementExportRow,
+} from "@/lib/statementExport";
 
 interface IncomeSummaryTabProps {
   groupId: string;
@@ -131,6 +138,9 @@ export function IncomeSummaryTab({
   const [concepts, setConcepts] = useState<FeeConceptRow[]>([]);
   const [charges, setCharges] = useState<MemberChargeRow[]>([]);
   const [payments, setPayments] = useState<PaymentItem[]>([]);
+  const [fineMeetingMap, setFineMeetingMap] = useState<
+    Record<string, { titulo: string; fecha: string }>
+  >({});
   const [memberNames, setMemberNames] = useState<Record<string, string>>({});
   const [rosterList, setRosterList] = useState<RosterLite[]>([]);
 
@@ -150,6 +160,7 @@ export function IncomeSummaryTab({
     null
   );
   const [searchNeighbor, setSearchNeighbor] = useState("");
+  const [selectedNeighborKey, setSelectedNeighborKey] = useState<string>("all");
   const [expandedNeighborKey, setExpandedNeighborKey] = useState<string | null>(
     null
   );
@@ -167,35 +178,52 @@ export function IncomeSummaryTab({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [conceptsRes, chargesRes, paymentsRes, namesRes, rosterRes] =
-        await Promise.all([
-          supabase
-            .from("fee_concepts")
-            .select("*")
-            .eq("group_id", groupId)
-            .order("created_at", { ascending: false }),
-          supabase
-            .from("member_charges")
-            .select("*")
-            .eq("group_id", groupId)
-            .neq("estado", "anulado")
-            .neq("estado", "exonerado")
-            .order("created_at", { ascending: false })
-            .limit(2000),
-          supabase
-            .from("payments")
-            .select(
-              "id, charge_id, user_id, roster_id, monto, metodo, nro_operacion, recibo_numero, paid_at"
-            )
-            .eq("group_id", groupId)
-            .order("paid_at", { ascending: false })
-            .limit(2000),
-          supabase.rpc("get_group_member_names", { p_group_id: groupId }),
-          supabase
-            .from("association_roster")
-            .select("id, apellidos_nombres, manzana, lote, linked_user_id")
-            .eq("group_id", groupId),
-        ]);
+      const [
+        conceptsRes,
+        chargesRes,
+        paymentsRes,
+        finesRes,
+        meetingsRes,
+        namesRes,
+        rosterRes,
+      ] = await Promise.all([
+        supabase
+          .from("fee_concepts")
+          .select("*")
+          .eq("group_id", groupId)
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("member_charges")
+          .select("*")
+          .eq("group_id", groupId)
+          .neq("estado", "anulado")
+          .neq("estado", "exonerado")
+          .order("created_at", { ascending: false })
+          .limit(2000),
+        supabase
+          .from("payments")
+          .select(
+            "id, charge_id, user_id, roster_id, monto, metodo, nro_operacion, recibo_numero, paid_at"
+          )
+          .eq("group_id", groupId)
+          .order("paid_at", { ascending: false })
+          .limit(2000),
+        supabase
+          .from("attendance_fines")
+          .select("id, meeting_id")
+          .eq("group_id", groupId)
+          .limit(2000),
+        supabase
+          .from("meetings")
+          .select("id, titulo, fecha")
+          .eq("group_id", groupId)
+          .limit(500),
+        supabase.rpc("get_group_member_names", { p_group_id: groupId }),
+        supabase
+          .from("association_roster")
+          .select("id, apellidos_nombres, manzana, lote, linked_user_id")
+          .eq("group_id", groupId),
+      ]);
 
       if (conceptsRes.error) throw conceptsRes.error;
       if (chargesRes.error) throw chargesRes.error;
@@ -204,6 +232,24 @@ export function IncomeSummaryTab({
       setConcepts((conceptsRes.data ?? []) as FeeConceptRow[]);
       setCharges((chargesRes.data ?? []) as MemberChargeRow[]);
       setPayments((paymentsRes.data ?? []) as PaymentItem[]);
+
+      const mtgById = new Map<string, { titulo: string; fecha: string }>();
+      for (const m of (meetingsRes.data ?? []) as {
+        id: string;
+        titulo: string;
+        fecha: string;
+      }[]) {
+        mtgById.set(m.id, { titulo: m.titulo, fecha: m.fecha });
+      }
+      const fMap: Record<string, { titulo: string; fecha: string }> = {};
+      for (const f of (finesRes.data ?? []) as {
+        id: string;
+        meeting_id: string;
+      }[]) {
+        const mtg = mtgById.get(f.meeting_id);
+        if (mtg) fMap[f.id] = mtg;
+      }
+      setFineMeetingMap(fMap);
 
       const nMap: Record<string, string> = {};
       for (const n of (namesRes.data ?? []) as {
@@ -266,7 +312,16 @@ export function IncomeSummaryTab({
     (c: MemberChargeRow): { key: string; title: string; cat: IncomeCategory } => {
       const cat = classifyCharge(c);
       if (cat === "multa") {
-        // Agrupar multas por título de reunión si existe tras "—"
+        const mtgInfo = c.fine_id ? fineMeetingMap[c.fine_id] : undefined;
+        if (mtgInfo) {
+          const dateLabel = formatDateTimePE(mtgInfo.fecha);
+          return {
+            key: `multa:${mtgInfo.titulo}:${mtgInfo.fecha}`,
+            title: `Multas — ${mtgInfo.titulo} (${dateLabel})`,
+            cat,
+          };
+        }
+        // Fallback si no hay fine_id vinculado
         const dashIdx = c.descripcion.indexOf("—");
         const meetingLabel =
           dashIdx >= 0 ? c.descripcion.slice(dashIdx + 1).trim() : "Generales";
@@ -290,7 +345,7 @@ export function IncomeSummaryTab({
         cat,
       };
     },
-    [classifyCharge, conceptById]
+    [classifyCharge, conceptById, fineMeetingMap]
   );
 
   const availableYears = useMemo(() => {
@@ -534,6 +589,9 @@ export function IncomeSummaryTab({
     const q = searchNeighbor.trim().toLowerCase();
     return Array.from(map.values())
       .filter((n) => {
+        if (selectedNeighborKey !== "all" && n.key !== selectedNeighborKey) {
+          return false;
+        }
         if (detailStatus === "pendiente" && n.totalPendiente <= 0.001) {
           return false;
         }
@@ -556,10 +614,117 @@ export function IncomeSummaryTab({
     detailCategory,
     detailStatus,
     searchNeighbor,
+    selectedNeighborKey,
     rosterByUserId,
     rosterById,
     memberNames,
   ]);
+
+  // Lista completa de vecinos para el desplegable "Filtrar por vecino"
+  const neighborOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of filteredCharges) {
+      const linkedRoster = c.user_id
+        ? rosterByUserId.get(c.user_id)
+        : c.roster_id
+        ? rosterById.get(c.roster_id)
+        : undefined;
+      const personKey = c.user_id
+        ? `u:${c.user_id}`
+        : linkedRoster?.linked_user_id
+        ? `u:${linkedRoster.linked_user_id}`
+        : c.roster_id
+        ? `r:${c.roster_id}`
+        : `c:${c.id}`;
+      if (!map.has(personKey)) {
+        const nombre =
+          (c.user_id && memberNames[c.user_id]) ||
+          linkedRoster?.apellidos_nombres ||
+          "Vecino";
+        map.set(personKey, nombre);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([key, nombre]) => ({ key, nombre }))
+      .sort((a, b) => a.nombre.localeCompare(b.nombre));
+  }, [filteredCharges, rosterByUserId, rosterById, memberNames]);
+
+  function buildExportRows(
+    neighbors: typeof neighborDetails
+  ): StatementExportRow[] {
+    const out: StatementExportRow[] = [];
+    for (const n of neighbors) {
+      for (const ch of n.charges) {
+        const cat = classifyCharge(ch);
+        const meta = CATEGORY_META[cat];
+        const mtg = ch.fine_id ? fineMeetingMap[ch.fine_id] : undefined;
+        const chPayments = paymentsByChargeId.get(ch.id) ?? [];
+        const recibos = chPayments
+          .map(
+            (p) =>
+              `${p.metodo}${p.recibo_numero ? ` #${p.recibo_numero}` : ""} S/ ${Number(p.monto).toFixed(2)}`
+          )
+          .join(" | ");
+        const total = Number(ch.monto_total || 0);
+        const pagado = Number(ch.monto_pagado || 0);
+        out.push({
+          vecino: n.nombre,
+          lote: n.loteLabel ?? "",
+          tipo: meta.label,
+          concepto: ch.descripcion,
+          fechaReunion: mtg ? formatDateTimePE(mtg.fecha) : "",
+          montoTotal: total,
+          montoPagado: pagado,
+          saldoPendiente: Math.max(0, total - pagado),
+          estado: ch.estado,
+          recibos,
+        });
+      }
+    }
+    return out;
+  }
+
+  function handleExportCurrent(mode: "pdf" | "excel", singleNeighbor?: (typeof neighborDetails)[number]) {
+    const targetList = singleNeighbor ? [singleNeighbor] : neighborDetails;
+    if (targetList.length === 0) return;
+    const rows = buildExportRows(targetList);
+    const isSingle = targetList.length === 1;
+    const single = isSingle ? targetList[0] : undefined;
+    const title = isSingle
+      ? `Estado de Cuenta Individual — ${single!.nombre}`
+      : selectedRubroTitle
+      ? `Estado de Cuenta — ${selectedRubroTitle}`
+      : "Estado de Cuenta Consolidado de Vecinos";
+    const subtitleParts: string[] = [];
+    if (filterYear !== "all") subtitleParts.push(`Año: ${filterYear}`);
+    if (filterMonth !== "all") {
+      const mLabel =
+        MONTH_OPTIONS.find((m) => m.value === filterMonth)?.label ?? filterMonth;
+      subtitleParts.push(`Mes: ${mLabel}`);
+    }
+    if (detailStatus === "pendiente") subtitleParts.push("Filtro: Solo con saldo pendiente");
+    if (detailStatus === "pagado") subtitleParts.push("Filtro: Al día");
+    const subtitle = subtitleParts.join(" · ") || undefined;
+
+    if (mode === "excel") {
+      exportStatementToExcel({
+        title,
+        subtitle,
+        rows,
+        fileNamePrefix: isSingle
+          ? `Estado_Cuenta_${single!.nombre}`
+          : "Estado_Cuenta_Bello_Horizonte",
+      });
+    } else {
+      printStatementPdf({
+        title,
+        subtitle,
+        neighborName: single?.nombre,
+        neighborLote: single?.loteLabel,
+        rows,
+      });
+    }
+  }
 
   function openDrilldown(opts: {
     category?: DetailCategoryFilter;
@@ -990,15 +1155,52 @@ export function IncomeSummaryTab({
                 </p>
               </div>
 
-              <div className="relative w-full sm:w-64">
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-                <input
-                  type="text"
-                  value={searchNeighbor}
-                  onChange={(e) => setSearchNeighbor(e.target.value)}
-                  placeholder="Buscar vecino..."
-                  className="w-full rounded-xl border border-slate-300 py-2 pl-8 pr-3 text-xs outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
-                />
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Filtrar estado de cuenta por vecino"
+                  value={selectedNeighborKey}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedNeighborKey(val);
+                    if (val !== "all") setExpandedNeighborKey(val);
+                  }}
+                  className="max-w-xs rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+                >
+                  <option value="all">Todos los vecinos ({neighborOptions.length})</option>
+                  {neighborOptions.map((opt) => (
+                    <option key={opt.key} value={opt.key}>
+                      {opt.nombre}
+                    </option>
+                  ))}
+                </select>
+                <div className="relative w-full sm:w-48">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={searchNeighbor}
+                    onChange={(e) => setSearchNeighbor(e.target.value)}
+                    placeholder="Buscar vecino..."
+                    className="w-full rounded-xl border border-slate-300 py-2 pl-8 pr-3 text-xs outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={neighborDetails.length === 0}
+                  onClick={() => handleExportCurrent("pdf")}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-800 px-3 py-2 text-xs font-semibold text-white transition hover:bg-brand-900 disabled:opacity-50"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  PDF / Imprimir
+                </button>
+                <button
+                  type="button"
+                  disabled={neighborDetails.length === 0}
+                  onClick={() => handleExportCurrent("excel")}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-50"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  Excel
+                </button>
               </div>
             </div>
 
@@ -1148,9 +1350,35 @@ export function IncomeSummaryTab({
                                 colSpan={7}
                                 className="border-t border-slate-200 bg-slate-50/70 px-4 py-3"
                               >
-                                <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                                  Cargos y Pagos de {n.nombre}
-                                </p>
+                                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                    Estado de Cuenta de {n.nombre}
+                                  </p>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleExportCurrent("pdf", n);
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-brand-800 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-900"
+                                    >
+                                      <Printer className="h-3 w-3" />
+                                      PDF
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleExportCurrent("excel", n);
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                                    >
+                                      <FileSpreadsheet className="h-3 w-3" />
+                                      Excel
+                                    </button>
+                                  </div>
+                                </div>
                                 <div className="space-y-2">
                                   {n.charges.map((ch) => {
                                     const cat = classifyCharge(ch);
@@ -1177,6 +1405,16 @@ export function IncomeSummaryTab({
                                             <span className="font-semibold text-slate-900">
                                               {ch.descripcion}
                                             </span>
+                                            {ch.fine_id &&
+                                              fineMeetingMap[ch.fine_id] && (
+                                                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                                                  Reunión:{" "}
+                                                  {formatDateTimePE(
+                                                    fineMeetingMap[ch.fine_id]
+                                                      .fecha
+                                                  )}
+                                                </span>
+                                              )}
                                           </div>
                                           <div className="flex items-center gap-3 whitespace-nowrap text-xs">
                                             <span className="text-slate-600">

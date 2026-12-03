@@ -12,8 +12,16 @@ import {
   Eye,
   Receipt,
   Gavel,
+  Printer,
+  FileSpreadsheet,
 } from "lucide-react";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
+import { formatDateTimePE } from "@/lib/format";
+import {
+  exportStatementToExcel,
+  printStatementPdf,
+  type StatementExportRow,
+} from "@/lib/statementExport";
 import type {
   AccountStatementRow,
   AttendanceFineRow,
@@ -114,6 +122,9 @@ export function TreasuryTab({
   const [schedVecino, setSchedVecino] = useState("30");
   const [schedRef, setSchedRef] = useState("");
   const [savingSchedule, setSavingSchedule] = useState(false);
+
+  // Filtro de Estado de Cuenta por vecino en Control de Cuotas y Morosidad
+  const [chargeNeighborFilter, setChargeNeighborFilter] = useState("all");
 
   const loadData = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
@@ -945,7 +956,15 @@ export function TreasuryTab({
                         {resolvePersonName(f.user_id, f.roster_id)} · S/{" "}
                         {Number(f.monto).toFixed(2)}
                       </p>
-                      <p className="text-slate-500">{f.motivo}</p>
+                      <p className="text-slate-500">
+                        {f.motivo}
+                        {(() => {
+                          const mtg = meetings.find((m) => m.id === f.meeting_id);
+                          return mtg
+                            ? ` · Fecha reunión: ${formatDateTimePE(mtg.fecha)}`
+                            : "";
+                        })()}
+                      </p>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold capitalize">
@@ -978,36 +997,135 @@ export function TreasuryTab({
             )}
           </div>
 
-          {/* Control de Cobranza y Deudores */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h3 className="text-sm font-bold text-slate-900">
-              Control de Cuotas y Morosidad ({charges.length})
-            </h3>
-            {charges.length === 0 ? (
-              <p className="mt-2 text-xs text-slate-500">
-                Aún no se han generado cargos de cuotas.
-              </p>
-            ) : (
-              <div className="mt-3 overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-slate-500">
-                      <th className="pb-2 font-semibold">Vecino</th>
-                      <th className="pb-2 font-semibold">Concepto</th>
-                      <th className="pb-2 font-semibold">Monto</th>
-                      <th className="pb-2 font-semibold">Pagado</th>
-                      <th className="pb-2 font-semibold">Estado</th>
-                      {canCollectPayments && (
-                        <th className="pb-2 text-right font-semibold">
-                          Acción
-                        </th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {charges.map((c) => (
-                      <tr key={c.id}>
-                        <td className="py-2 font-semibold text-slate-900">
+          {/* Control de Cobranza, Morosidad y Estado de Cuenta por Vecino */}
+          {(() => {
+            const uniqueNeighbors = Array.from(
+              new Set(charges.map((c) => resolvePersonName(c.user_id, c.roster_id)))
+            ).sort((a, b) => a.localeCompare(b));
+
+            const visibleCharges =
+              chargeNeighborFilter === "all"
+                ? charges
+                : charges.filter(
+                    (c) =>
+                      resolvePersonName(c.user_id, c.roster_id) ===
+                      chargeNeighborFilter
+                  );
+
+            const handleExportCharges = (mode: "pdf" | "excel") => {
+              if (visibleCharges.length === 0) return;
+              const rows: StatementExportRow[] = visibleCharges.map((c) => {
+                const fineMatch = c.fine_id
+                  ? fines.find((f) => f.id === c.fine_id)
+                  : undefined;
+                const mtgMatch = fineMatch
+                  ? meetings.find((m) => m.id === fineMatch.meeting_id)
+                  : undefined;
+                const total = Number(c.monto_total || 0);
+                const pagado = Number(c.monto_pagado || 0);
+                return {
+                  vecino: resolvePersonName(c.user_id, c.roster_id),
+                  lote: "",
+                  tipo: c.tipo_origen === "multa" ? "Multa" : "Cuota",
+                  concepto: c.descripcion,
+                  fechaReunion: mtgMatch ? formatDateTimePE(mtgMatch.fecha) : "",
+                  montoTotal: total,
+                  montoPagado: pagado,
+                  saldoPendiente: Math.max(0, total - pagado),
+                  estado: c.estado,
+                  recibos: "",
+                };
+              });
+
+              const isSingle = chargeNeighborFilter !== "all";
+              const title = isSingle
+                ? `Estado de Cuenta — ${chargeNeighborFilter}`
+                : "Control de Cuotas, Multas y Morosidad";
+
+              if (mode === "excel") {
+                exportStatementToExcel({
+                  title,
+                  rows,
+                  fileNamePrefix: isSingle
+                    ? `Estado_Cuenta_${chargeNeighborFilter}`
+                    : "Control_Cuotas_Morosidad",
+                });
+              } else {
+                printStatementPdf({
+                  title,
+                  neighborName: isSingle ? chargeNeighborFilter : undefined,
+                  rows,
+                });
+              }
+            };
+
+            return (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Control de Cuotas y Morosidad ({visibleCharges.length})
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Filtrar estado de cuenta por vecino"
+                      value={chargeNeighborFilter}
+                      onChange={(e) => setChargeNeighborFilter(e.target.value)}
+                      className="max-w-xs rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-brand-600"
+                    >
+                      <option value="all">
+                        Todos los vecinos ({uniqueNeighbors.length})
+                      </option>
+                      {uniqueNeighbors.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={visibleCharges.length === 0}
+                      onClick={() => handleExportCharges("pdf")}
+                      className="inline-flex items-center gap-1 rounded-xl bg-brand-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-900 disabled:opacity-50"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      PDF / Imprimir
+                    </button>
+                    <button
+                      type="button"
+                      disabled={visibleCharges.length === 0}
+                      onClick={() => handleExportCharges("excel")}
+                      className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                    >
+                      <FileSpreadsheet className="h-3.5 w-3.5" />
+                      Excel
+                    </button>
+                  </div>
+                </div>
+                {visibleCharges.length === 0 ? (
+                  <p className="mt-2 text-xs text-slate-500">
+                    Aún no se han generado cargos de cuotas.
+                  </p>
+                ) : (
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-slate-500">
+                          <th className="pb-2 font-semibold">Vecino</th>
+                          <th className="pb-2 font-semibold">Concepto</th>
+                          <th className="pb-2 font-semibold">Monto</th>
+                          <th className="pb-2 font-semibold">Pagado</th>
+                          <th className="pb-2 font-semibold">Estado</th>
+                          {canCollectPayments && (
+                            <th className="pb-2 text-right font-semibold">
+                              Acción
+                            </th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {visibleCharges.map((c) => (
+                          <tr key={c.id}>
+                            <td className="py-2 font-semibold text-slate-900">
                           {resolvePersonName(c.user_id, c.roster_id)}
                         </td>
                         <td className="py-2 text-slate-600">{c.descripcion}</td>
@@ -1043,6 +1161,8 @@ export function TreasuryTab({
               </div>
             )}
           </div>
+            );
+          })()}
         </>
       )}
     </div>
