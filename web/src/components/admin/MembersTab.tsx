@@ -89,6 +89,12 @@ export function MembersTab({
   const [roster, setRoster] = useState<RosterRow[]>([]);
   const [csvText, setCsvText] = useState("");
   const [importingCsv, setImportingCsv] = useState(false);
+  const [newDni, setNewDni] = useState("");
+  const [newFullName, setNewFullName] = useState("");
+  const [newMz, setNewMz] = useState("");
+  const [newLote, setNewLote] = useState("");
+  const [searchingDni, setSearchingDni] = useState(false);
+  const [savingRosterOne, setSavingRosterOne] = useState(false);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<"todos" | MemberStatus>(
     "todos"
@@ -364,6 +370,92 @@ export function MembersTab({
     }
   }
 
+  async function handleLookupReniecDni() {
+    const clean = newDni.replace(/\D/g, "");
+    if (clean.length !== 8) {
+      setErrorMsg("Ingresa un DNI válido de 8 dígitos para consultar RENIEC.");
+      return;
+    }
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+
+    setSearchingDni(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session?.access_token) {
+        setErrorMsg("Sesión expirada. Vuelve a iniciar sesión.");
+        return;
+      }
+
+      const res = await fetch(`/api/reniec/dni?numero=${clean}`, {
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+      const json = (await res.json()) as {
+        found?: boolean;
+        apellidosNombres?: string;
+        nombreCompleto?: string;
+        error?: string;
+      };
+
+      if (json.found && (json.apellidosNombres || json.nombreCompleto)) {
+        const resolved = json.apellidosNombres || json.nombreCompleto || "";
+        setNewFullName(resolved);
+        setInfoMsg(`RENIEC encontrado: ${resolved}`);
+      } else {
+        setErrorMsg(
+          json.error || "DNI no encontrado en RENIEC. Puedes ingresar el nombre manualmente."
+        );
+      }
+    } catch {
+      setErrorMsg("No se pudo conectar con la consulta RENIEC.");
+    } finally {
+      setSearchingDni(false);
+    }
+  }
+
+  async function handleAddRosterSingle(e: React.FormEvent) {
+    e.preventDefault();
+    if (!canManageRoster || !newFullName.trim()) return;
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+
+    setSavingRosterOne(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    try {
+      const cleanDni = newDni.replace(/\D/g, "");
+      const { error } = await supabase.from("association_roster").insert({
+        group_id: groupId,
+        apellidos_nombres: newFullName.trim(),
+        manzana: newMz.trim().toUpperCase() || null,
+        lote: newLote.trim() || null,
+        dni: cleanDni.length === 8 ? cleanDni : null,
+        created_by: currentUserId,
+      });
+      if (error) throw error;
+      setNewDni("");
+      setNewFullName("");
+      setNewMz("");
+      setNewLote("");
+      setInfoMsg("Vecino registrado en el Padrón Oficial.");
+      await loadMembers();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "No se pudo registrar al vecino en el padrón."
+      );
+    } finally {
+      setSavingRosterOne(false);
+    }
+  }
+
   async function handleImportRosterCsv(e: React.FormEvent) {
     e.preventDefault();
     if (!canManageRoster || !csvText.trim()) return;
@@ -400,10 +492,7 @@ export function MembersTab({
         return;
       }
 
-      const { error } = await supabase.from("association_roster").upsert(rows, {
-        onConflict: "group_id,dni",
-        ignoreDuplicates: true,
-      });
+      const { error } = await supabase.from("association_roster").insert(rows);
       if (error) throw error;
       setCsvText("");
       setInfoMsg(`Se procesaron ${rows.length} registros en el Padrón Oficial.`);
@@ -790,16 +879,66 @@ export function MembersTab({
         )}
       </div>
 
-      {/* Padrón Oficial Pre-registrado (Carga Masiva CSV con DNI) */}
+      {/* Padrón Oficial Pre-registrado (Búsqueda RENIEC por DNI + Carga Masiva CSV) */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <h3 className="text-sm font-bold text-slate-900">
           Padrón Oficial Pre-registrado ({roster.length} propietarios)
         </h3>
         <p className="mt-0.5 text-xs text-slate-500">
-          Carga vecinos antes de que instalen la app (formato CSV:{" "}
-          <code>Apellidos y Nombres, Mz, Lote, DNI</code>). Cuando se registren
-          en la app, heredarán sus cuotas y estado de cuenta.
+          Registra vecinos por DNI (autocompletado RENIEC) o por carga masiva
+          CSV antes de que instalen la app. Al vincularse heredarán sus cuotas y
+          estado de cuenta.
         </p>
+
+        {/* Alta rápida por DNI + RENIEC */}
+        <form
+          onSubmit={handleAddRosterSingle}
+          className="mt-3 grid gap-2 rounded-xl border border-brand-100 bg-brand-50/40 p-3 sm:grid-cols-12"
+        >
+          <div className="flex gap-1.5 sm:col-span-4">
+            <input
+              value={newDni}
+              onChange={(e) => setNewDni(e.target.value.replace(/\D/g, "").slice(0, 8))}
+              placeholder="DNI (8 dígitos)"
+              maxLength={8}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+            />
+            <button
+              type="button"
+              disabled={searchingDni || newDni.length !== 8}
+              onClick={handleLookupReniecDni}
+              className="shrink-0 rounded-lg bg-brand-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-800 disabled:opacity-50"
+            >
+              {searchingDni ? "..." : "RENIEC"}
+            </button>
+          </div>
+          <input
+            required
+            value={newFullName}
+            onChange={(e) => setNewFullName(e.target.value)}
+            placeholder="Apellidos y Nombres"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-4"
+          />
+          <input
+            value={newMz}
+            onChange={(e) => setNewMz(e.target.value)}
+            placeholder="Mz."
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-1"
+          />
+          <input
+            value={newLote}
+            onChange={(e) => setNewLote(e.target.value)}
+            placeholder="Lote"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-1"
+          />
+          <button
+            type="submit"
+            disabled={savingRosterOne || !newFullName.trim()}
+            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 sm:col-span-2"
+          >
+            {savingRosterOne ? "..." : "+ Agregar"}
+          </button>
+        </form>
 
         <form onSubmit={handleImportRosterCsv} className="mt-3 space-y-2">
           <textarea
