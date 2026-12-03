@@ -283,6 +283,17 @@ export function MeetingsTab({
   const [attendance, setAttendance] = useState<MeetingAttendanceRow[]>([]);
   const [rosterList, setRosterList] = useState<RosterRow[]>([]);
   const [fineAmountInput, setFineAmountInput] = useState<string>("20");
+  const [attendanceDrafts, setAttendanceDrafts] = useState<
+    Record<
+      string,
+      {
+        userId: string | null;
+        rosterId: string | null;
+        estado: AttendanceRealStatus;
+      }
+    >
+  >({});
+  const [savingAttendanceBatch, setSavingAttendanceBatch] = useState(false);
   const [attendanceFeedback, setAttendanceFeedback] = useState<string | null>(
     null
   );
@@ -423,6 +434,7 @@ export function MeetingsTab({
       if (minRes.error) throw minRes.error;
 
       setAttendance((attRes.data ?? []) as MeetingAttendanceRow[]);
+      setAttendanceDrafts({});
 
       // Cargar padrón activo para poder pasar lista a todos los vecinos (incluso sin app)
       const { data: rData } = await supabase
@@ -622,60 +634,95 @@ export function MeetingsTab({
     }
   }
 
+  function handleSelectAttendanceDraft(
+    subjectKey: string,
+    userId: string | null,
+    rosterId: string | null,
+    nextStatus: AttendanceRealStatus
+  ) {
+    setAttendanceFeedback(null);
+    setErrorMsg(null);
+    setAttendanceDrafts((prev) => ({
+      ...prev,
+      [subjectKey]: { userId, rosterId, estado: nextStatus },
+    }));
+  }
+
+  async function handleSaveAttendanceBatch() {
+    if (!selectedMeetingId) return;
+    const entries = Object.entries(attendanceDrafts);
+    if (entries.length === 0) return;
+
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+
+    setSavingAttendanceBatch(true);
+    setErrorMsg(null);
+    setAttendanceFeedback(null);
+    try {
+      const parsedFine = Math.max(0, Number(fineAmountInput) || 20);
+      let chargedCount = 0;
+      let proposedCount = 0;
+
+      const results = await Promise.all(
+        entries.map(async ([, draft]) => {
+          const { data, error } = await supabase.rpc(
+            "mark_meeting_attendance_and_fine",
+            {
+              p_meeting_id: selectedMeetingId,
+              p_user_id: draft.userId,
+              p_roster_id: draft.rosterId,
+              p_estado_asistencia: draft.estado,
+              p_monto_multa:
+                draft.estado === "falta_injustificada" ? parsedFine : null,
+            }
+          );
+          if (error) throw error;
+          return { draft, data };
+        })
+      );
+
+      for (const item of results) {
+        const res = item.data as {
+          charged_directly?: boolean;
+          fine_status?: string | null;
+        } | null;
+        if (item.draft.estado === "falta_injustificada") {
+          if (res?.charged_directly) chargedCount++;
+          else if (res?.fine_status === "propuesta") proposedCount++;
+        }
+      }
+
+      setAttendanceDrafts({});
+      await loadMeetingDetail(selectedMeetingId);
+
+      const fineSummary =
+        chargedCount > 0
+          ? ` (${chargedCount} multa(s) de S/ ${parsedFine.toFixed(2)} cargadas al Estado de Cuenta).`
+          : proposedCount > 0
+          ? ` (${proposedCount} multa(s) propuestas para aprobación).`
+          : ".";
+      setAttendanceFeedback(
+        `Se guardaron ${entries.length} registros de asistencia${fineSummary}`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "No se pudo guardar la lista de asistencia."
+      );
+    } finally {
+      setSavingAttendanceBatch(false);
+    }
+  }
+
   async function handleMarkAttendanceStatus(
     subjectKey: string,
     userId: string | null,
     rosterId: string | null,
     nextStatus: AttendanceRealStatus
   ) {
-    if (!selectedMeetingId) return;
-    const supabase = getSupabaseBrowserClient();
-    if (!supabase) return;
-
-    setTogglingAttendanceId(subjectKey);
-    setErrorMsg(null);
-    setAttendanceFeedback(null);
-    try {
-      const parsedFine = Math.max(0, Number(fineAmountInput) || 20);
-      const { data, error } = await supabase.rpc(
-        "mark_meeting_attendance_and_fine",
-        {
-          p_meeting_id: selectedMeetingId,
-          p_user_id: userId,
-          p_roster_id: rosterId,
-          p_estado_asistencia: nextStatus,
-          p_monto_multa:
-            nextStatus === "falta_injustificada" ? parsedFine : null,
-        }
-      );
-      if (error) throw error;
-
-      const result = data as {
-        charged_directly?: boolean;
-        fine_status?: string | null;
-      } | null;
-
-      if (nextStatus === "falta_injustificada") {
-        if (result?.charged_directly) {
-          setAttendanceFeedback(
-            `Falta injustificada registrada: multa de S/ ${parsedFine.toFixed(2)} cargada directamente al Estado de Cuenta del vecino.`
-          );
-        } else {
-          setAttendanceFeedback(
-            `Falta injustificada registrada: multa propuesta (S/ ${parsedFine.toFixed(2)}) enviada a Tesorería/Presidenta.`
-          );
-        }
-      }
-      await loadMeetingDetail(selectedMeetingId);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : "No se pudo actualizar la asistencia."
-      );
-    } finally {
-      setTogglingAttendanceId(null);
-    }
+    handleSelectAttendanceDraft(subjectKey, userId, rosterId, nextStatus);
   }
 
   async function handleToggleAsistio(row: MeetingAttendanceRow) {
@@ -1481,98 +1528,177 @@ export function MeetingsTab({
                       );
                     }
 
+                    const pendingDraftCount =
+                      Object.keys(attendanceDrafts).length;
+
                     return (
-                      <div className="mt-4 max-h-96 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200">
-                        {combinedRows.map((item) => {
-                          const respMeta = ATTENDANCE_LABELS[item.respuesta];
-                          const busy = togglingAttendanceId === item.key;
-
-                          return (
-                            <div
-                              key={item.key}
-                              className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm"
+                      <>
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={savingAttendanceBatch}
+                              onClick={() => {
+                                const allDrafts: Record<
+                                  string,
+                                  {
+                                    userId: string | null;
+                                    rosterId: string | null;
+                                    estado: AttendanceRealStatus;
+                                  }
+                                > = {};
+                                for (const item of combinedRows) {
+                                  allDrafts[item.key] = {
+                                    userId: item.userId,
+                                    rosterId: item.rosterId,
+                                    estado: "asistio",
+                                  };
+                                }
+                                setAttendanceDrafts(allDrafts);
+                              }}
+                              className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
                             >
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-medium text-slate-900">
-                                  {item.nombre}
-                                </span>
-                                {item.isPadron && (
-                                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                                    Padrón
-                                  </span>
-                                )}
-                                {item.respuesta !== "pendiente" && (
-                                  <span
-                                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${respMeta.badgeClass}`}
-                                  >
-                                    {respMeta.label}
-                                  </span>
-                                )}
-                              </div>
+                              Marcar todos Asistió
+                            </button>
+                            {pendingDraftCount > 0 && (
+                              <button
+                                type="button"
+                                disabled={savingAttendanceBatch}
+                                onClick={() => setAttendanceDrafts({})}
+                                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                              >
+                                Descartar ({pendingDraftCount})
+                              </button>
+                            )}
+                          </div>
 
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    handleMarkAttendanceStatus(
-                                      item.key,
-                                      item.userId,
-                                      item.rosterId,
-                                      "asistio"
-                                    )
-                                  }
-                                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                                    item.estadoReal === "asistio"
-                                      ? "bg-emerald-600 text-white"
-                                      : "border border-slate-300 bg-white text-slate-700 hover:bg-emerald-50"
-                                  }`}
-                                >
-                                  Asistió
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    handleMarkAttendanceStatus(
-                                      item.key,
-                                      item.userId,
-                                      item.rosterId,
-                                      "falta_justificada"
-                                    )
-                                  }
-                                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                                    item.estadoReal === "falta_justificada"
-                                      ? "bg-amber-500 text-white"
-                                      : "border border-slate-300 bg-white text-slate-700 hover:bg-amber-50"
-                                  }`}
-                                >
-                                  Justificada
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    handleMarkAttendanceStatus(
-                                      item.key,
-                                      item.userId,
-                                      item.rosterId,
-                                      "falta_injustificada"
-                                    )
-                                  }
-                                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                                    item.estadoReal === "falta_injustificada"
-                                      ? "bg-red-600 text-white"
-                                      : "border border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
-                                  }`}
-                                >
-                                  {busy ? "..." : "Falta injustificada"}
-                                </button>
+                          <button
+                            type="button"
+                            disabled={
+                              savingAttendanceBatch || pendingDraftCount === 0
+                            }
+                            onClick={handleSaveAttendanceBatch}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-brand-800 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-brand-900 disabled:opacity-50"
+                          >
+                            {savingAttendanceBatch ? (
+                              <>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                Guardando asistencia…
+                              </>
+                            ) : (
+                              <>
+                                <Save className="h-3.5 w-3.5" />
+                                Guardar asistencia
+                                {pendingDraftCount > 0
+                                  ? ` (${pendingDraftCount} cambios)`
+                                  : ""}
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="mt-3 max-h-96 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200">
+                          {combinedRows.map((item) => {
+                            const respMeta = ATTENDANCE_LABELS[item.respuesta];
+                            const draft = attendanceDrafts[item.key];
+                            const displayedStatus =
+                              draft?.estado ?? item.estadoReal;
+                            const isModified = Boolean(draft);
+
+                            return (
+                              <div
+                                key={item.key}
+                                className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm ${
+                                  isModified ? "bg-brand-50/40" : ""
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-medium text-slate-900">
+                                    {item.nombre}
+                                  </span>
+                                  {item.isPadron && (
+                                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                                      Padrón
+                                    </span>
+                                  )}
+                                  {isModified && (
+                                    <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
+                                      Sin guardar
+                                    </span>
+                                  )}
+                                  {item.respuesta !== "pendiente" && (
+                                    <span
+                                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${respMeta.badgeClass}`}
+                                    >
+                                      {respMeta.label}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={savingAttendanceBatch}
+                                    onClick={() =>
+                                      handleSelectAttendanceDraft(
+                                        item.key,
+                                        item.userId,
+                                        item.rosterId,
+                                        "asistio"
+                                      )
+                                    }
+                                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                                      displayedStatus === "asistio"
+                                        ? "bg-emerald-600 text-white"
+                                        : "border border-slate-300 bg-white text-slate-700 hover:bg-emerald-50"
+                                    }`}
+                                  >
+                                    Asistió
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={savingAttendanceBatch}
+                                    onClick={() =>
+                                      handleSelectAttendanceDraft(
+                                        item.key,
+                                        item.userId,
+                                        item.rosterId,
+                                        "falta_justificada"
+                                      )
+                                    }
+                                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                                      displayedStatus === "falta_justificada"
+                                        ? "bg-amber-500 text-white"
+                                        : "border border-slate-300 bg-white text-slate-700 hover:bg-amber-50"
+                                    }`}
+                                  >
+                                    Justificada
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={savingAttendanceBatch}
+                                    onClick={() =>
+                                      handleSelectAttendanceDraft(
+                                        item.key,
+                                        item.userId,
+                                        item.rosterId,
+                                        "falta_injustificada"
+                                      )
+                                    }
+                                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                                      displayedStatus === "falta_injustificada"
+                                        ? "bg-red-600 text-white"
+                                        : "border border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+                                    }`}
+                                  >
+                                    Falta injustificada
+                                  </button>
+                                </div>
                               </div>
-                            </div>
-                          );
-                        })}
-                      </div>
+                            );
+                          })}
+                        </div>
+                      </>
                     );
                   })()}
                 </div>
