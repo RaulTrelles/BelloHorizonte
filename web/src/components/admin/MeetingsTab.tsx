@@ -1179,6 +1179,13 @@ export function MeetingsTab({
   const canConfirmSecretario =
     currentRole === "secretario" || currentRole === "admin";
 
+  const canEditAttendance =
+    currentRole === "admin" ||
+    currentRole === "presidente" ||
+    currentRole === "tesorero";
+  const canManageMeetings =
+    canEditAttendance || currentRole === "secretario";
+
   const whatsappMessage = useMemo(() => {
     if (serverWhatsappText) return serverWhatsappText;
     if (!selectedMeeting) return "";
@@ -1313,14 +1320,16 @@ export function MeetingsTab({
               Actualizar
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowCreateForm((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-800 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-brand-900"
-            >
-              <Plus className="h-4 w-4" />
-              {showCreateForm ? "Cerrar formulario" : "Nueva reunión"}
-            </button>
+            {canManageMeetings && (
+              <button
+                type="button"
+                onClick={() => setShowCreateForm((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-brand-800 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-brand-900"
+              >
+                <Plus className="h-4 w-4" />
+                {showCreateForm ? "Cerrar formulario" : "Nueva reunión"}
+              </button>
+            )}
           </div>
         </div>
 
@@ -1346,7 +1355,7 @@ export function MeetingsTab({
         )}
 
         {/* Formulario crear reunión */}
-        {showCreateForm && (
+        {canManageMeetings && showCreateForm && (
           <form
             onSubmit={handleCreateMeeting}
             className="rounded-2xl border border-brand-200 bg-white p-5 shadow-sm sm:p-6"
@@ -1655,30 +1664,32 @@ export function MeetingsTab({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <label
-                        htmlFor="meeting-status-select"
-                        className="sr-only"
-                      >
-                        Estado de la reunión
-                      </label>
-                      <select
-                        id="meeting-status-select"
-                        value={selectedMeeting.estado}
-                        disabled={updatingMeetingStatus}
-                        onChange={(e) =>
-                          handleUpdateMeetingStatus(
-                            e.target.value as MeetingStatus
-                          )
-                        }
-                        className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 focus:border-brand-600 focus:outline-none"
-                      >
-                        <option value="programada">Programada</option>
-                        <option value="en_curso">En curso</option>
-                        <option value="finalizada">Finalizada</option>
-                        <option value="cancelada">Cancelada</option>
-                      </select>
-                    </div>
+                    {canManageMeetings && (
+                      <div className="flex items-center gap-2">
+                        <label
+                          htmlFor="meeting-status-select"
+                          className="sr-only"
+                        >
+                          Estado de la reunión
+                        </label>
+                        <select
+                          id="meeting-status-select"
+                          value={selectedMeeting.estado}
+                          disabled={updatingMeetingStatus}
+                          onChange={(e) =>
+                            handleUpdateMeetingStatus(
+                              e.target.value as MeetingStatus
+                            )
+                          }
+                          className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 focus:border-brand-600 focus:outline-none"
+                        >
+                          <option value="programada">Programada</option>
+                          <option value="en_curso">En curso</option>
+                          <option value="finalizada">Finalizada</option>
+                          <option value="cancelada">Cancelada</option>
+                        </select>
+                      </div>
+                    )}
                   </div>
 
                   {selectedMeeting.agenda && (
@@ -1693,7 +1704,69 @@ export function MeetingsTab({
                   )}
                 </div>
 
-                {/* Sección 1: Lista de Asistencia */}
+                {/* Sección 1: Lista de Asistencia (completa solo para Presidenta/Tesorera/Admin; propia para vecinos) */}
+                {!canEditAttendance ? (
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                    <div className="flex items-center gap-2">
+                      <UserCheck className="h-5 w-5 text-brand-700" />
+                      <h4 className="text-sm font-bold text-slate-900">
+                        Mi Asistencia a esta Reunión
+                      </h4>
+                    </div>
+                    {(() => {
+                      const myRow = attendance.find(
+                        (a) => a.user_id === currentUserId
+                      ) ?? attendance[0];
+                      const status: AttendanceRealStatus = myRow
+                        ? myRow.estado_asistencia ??
+                          (myRow.asistio ? "asistio" : "pendiente")
+                        : "pendiente";
+                      const badgeMeta =
+                        status === "asistio"
+                          ? {
+                              label: "Asistió",
+                              cls: "border-emerald-200 bg-emerald-50 text-emerald-800",
+                            }
+                          : status === "falta_justificada"
+                          ? {
+                              label: "Falta justificada",
+                              cls: "border-amber-200 bg-amber-50 text-amber-800",
+                            }
+                          : status === "falta_injustificada"
+                          ? {
+                              label: "Falta injustificada",
+                              cls: "border-red-200 bg-red-50 text-red-800",
+                            }
+                          : {
+                              label: "Pendiente de registro",
+                              cls: "border-slate-200 bg-slate-50 text-slate-700",
+                            };
+                      return (
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                          <div>
+                            <p className="text-xs font-medium text-slate-500">
+                              Tu estado registrado:
+                            </p>
+                            <span
+                              className={`mt-1.5 inline-flex items-center rounded-full border px-3 py-1 text-xs font-bold ${badgeMeta.cls}`}
+                            >
+                              {badgeMeta.label}
+                            </span>
+                          </div>
+                          {myRow?.updated_at && (
+                            <p className="text-[11px] text-slate-500">
+                              Actualizado: {formatDateTimePE(myRow.updated_at)}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
+                    <p className="mt-2.5 text-[11px] text-slate-500">
+                      Solo la Tesorera, la Presidenta o el Administrador pueden
+                      registrar y editar la asistencia general de las reuniones.
+                    </p>
+                  </div>
+                ) : (
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -2054,8 +2127,10 @@ export function MeetingsTab({
                     );
                   })()}
                 </div>
+                )}
 
-                {/* Sección 2: Grabaciones y Transcripciones (IA + Ley 29733) */}
+                {/* Sección 2: Grabaciones y Transcripciones (solo Directiva) */}
+                {canManageMeetings && (
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
@@ -2168,6 +2243,7 @@ export function MeetingsTab({
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Sección 3: Editor de Acta, Acuerdos, Hash SHA-256 y Conformidades */}
                 <form
