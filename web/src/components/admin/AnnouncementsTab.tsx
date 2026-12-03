@@ -10,6 +10,8 @@ import {
   Loader2,
   AlertCircle,
   Clock,
+  Paperclip,
+  FileText,
 } from "lucide-react";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import type { AnnouncementPriority, AnnouncementRow } from "@/types/database";
@@ -38,6 +40,7 @@ export function AnnouncementsTab({
   const [contenido, setContenido] = useState("");
   const [prioridad, setPrioridad] = useState<AnnouncementPriority>("normal");
   const [publicado, setPublicado] = useState(true);
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const [creating, setCreating] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -51,7 +54,7 @@ export function AnnouncementsTab({
       const { data, error } = await supabase
         .from("announcements")
         .select(
-          "id, group_id, author_id, titulo, contenido, prioridad, publicado, published_at, created_at"
+          "id, group_id, author_id, titulo, contenido, prioridad, publicado, published_at, adjunto_url, adjunto_tipo, adjunto_nombre, created_at"
         )
         .eq("group_id", groupId)
         .order("published_at", { ascending: false });
@@ -87,6 +90,43 @@ export function AnnouncementsTab({
 
     setCreating(true);
     try {
+      let adjuntoUrl: string | null = null;
+      let adjuntoTipo: "imagen" | "pdf" | null = null;
+      let adjuntoNombre: string | null = null;
+
+      if (attachmentFile) {
+        if (attachmentFile.size > 10 * 1024 * 1024) {
+          throw new Error("El archivo adjunto no puede superar los 10 MB.");
+        }
+        const isPdf = attachmentFile.type === "application/pdf";
+        const isImage = attachmentFile.type.startsWith("image/");
+        if (!isPdf && !isImage) {
+          throw new Error("Solo se permiten archivos PDF o imágenes (JPG, PNG, WEBP).");
+        }
+
+        const safeName = attachmentFile.name
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/[^a-zA-Z0-9._-]/g, "_");
+        const storagePath = `${groupId}/${Date.now()}_${safeName}`;
+
+        const { error: uploadErr } = await supabase.storage
+          .from("announcements-media")
+          .upload(storagePath, attachmentFile, {
+            contentType: attachmentFile.type,
+            upsert: false,
+          });
+        if (uploadErr) throw uploadErr;
+
+        const { data: pub } = supabase.storage
+          .from("announcements-media")
+          .getPublicUrl(storagePath);
+
+        adjuntoUrl = pub.publicUrl;
+        adjuntoTipo = isPdf ? "pdf" : "imagen";
+        adjuntoNombre = attachmentFile.name;
+      }
+
       const { error } = await supabase.from("announcements").insert({
         group_id: groupId,
         author_id: currentUserId,
@@ -95,6 +135,9 @@ export function AnnouncementsTab({
         prioridad,
         publicado,
         published_at: new Date().toISOString(),
+        adjunto_url: adjuntoUrl,
+        adjunto_tipo: adjuntoTipo,
+        adjunto_nombre: adjuntoNombre,
       });
 
       if (error) throw error;
@@ -103,6 +146,7 @@ export function AnnouncementsTab({
       setContenido("");
       setPrioridad("normal");
       setPublicado(true);
+      setAttachmentFile(null);
       await loadAnnouncements();
     } catch (err) {
       setErrorMsg(
@@ -249,6 +293,34 @@ export function AnnouncementsTab({
           />
         </div>
 
+        <div className="mt-4">
+          <label
+            htmlFor="ann-adjunto"
+            className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-700"
+          >
+            <Paperclip className="h-3.5 w-3.5 text-brand-700" />
+            Adjunto opcional (PDF o Imagen · máx. 10 MB)
+          </label>
+          <div className="mt-1.5 flex flex-wrap items-center gap-3">
+            <input
+              id="ann-adjunto"
+              type="file"
+              accept="image/png,image/jpeg,image/webp,application/pdf"
+              onChange={(e) => setAttachmentFile(e.target.files?.[0] ?? null)}
+              className="block w-full max-w-md text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-brand-800 hover:file:bg-brand-100"
+            />
+            {attachmentFile && (
+              <button
+                type="button"
+                onClick={() => setAttachmentFile(null)}
+                className="text-xs font-semibold text-red-700 underline"
+              >
+                Quitar archivo
+              </button>
+            )}
+          </div>
+        </div>
+
         <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <label className="inline-flex items-center gap-2 text-sm text-slate-700">
             <input
@@ -343,6 +415,32 @@ export function AnnouncementsTab({
                     <p className="mt-1 whitespace-pre-line text-sm text-slate-600">
                       {item.contenido}
                     </p>
+                    {item.adjunto_url && item.adjunto_tipo === "imagen" && (
+                      <a
+                        href={item.adjunto_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-3 block max-w-md overflow-hidden rounded-xl border border-slate-200"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={item.adjunto_url}
+                          alt={item.adjunto_nombre || item.titulo}
+                          className="max-h-64 w-full object-cover"
+                        />
+                      </a>
+                    )}
+                    {item.adjunto_url && item.adjunto_tipo === "pdf" && (
+                      <a
+                        href={item.adjunto_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-3 inline-flex items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-3.5 py-2 text-xs font-semibold text-brand-800 hover:bg-brand-100"
+                      >
+                        <FileText className="h-4 w-4" />
+                        Ver PDF adjunto ({item.adjunto_nombre || "documento.pdf"})
+                      </a>
+                    )}
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2">

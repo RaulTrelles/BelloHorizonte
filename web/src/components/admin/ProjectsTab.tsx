@@ -15,6 +15,7 @@ import { getSupabaseBrowserClient } from "@/lib/supabase";
 import type {
   MemberRole,
   ProjectCategory,
+  ProjectCategoryRow,
   ProjectMilestoneRow,
   ProjectProgressRow,
   ProjectStatus,
@@ -26,7 +27,7 @@ interface ProjectsTabProps {
   currentRole: MemberRole;
 }
 
-const CATEGORY_LABELS: Record<ProjectCategory, string> = {
+const DEFAULT_CATEGORY_LABELS: Record<string, string> = {
   agua: "Agua potable",
   luz: "Alumbrado / Luz",
   pistas: "Pistas y veredas",
@@ -50,6 +51,7 @@ export function ProjectsTab({
   currentUserId,
   currentRole,
 }: ProjectsTabProps) {
+  const isAdmin = currentRole === "admin";
   const canManageProjects =
     currentRole === "admin" ||
     currentRole === "presidente" ||
@@ -57,6 +59,10 @@ export function ProjectsTab({
   const canEditTreasury = currentRole === "admin" || currentRole === "tesorero";
 
   const [projects, setProjects] = useState<ProjectProgressRow[]>([]);
+  const [categories, setCategories] = useState<ProjectCategoryRow[]>([]);
+  const [showCatPanel, setShowCatPanel] = useState(false);
+  const [newCatName, setNewCatName] = useState("");
+  const [savingCat, setSavingCat] = useState(false);
   const [milestonesByProject, setMilestonesByProject] = useState<
     Record<string, ProjectMilestoneRow[]>
   >({});
@@ -86,13 +92,20 @@ export function ProjectsTab({
     setErrorMsg(null);
 
     try {
-      const { data, error } = await supabase.rpc(
-        "get_group_projects_progress",
-        { p_group_id: groupId }
-      );
-      if (error) throw error;
-      const list = (data ?? []) as ProjectProgressRow[];
+      const [projRes, catRes] = await Promise.all([
+        supabase.rpc("get_group_projects_progress", { p_group_id: groupId }),
+        supabase
+          .from("project_categories")
+          .select("id, group_id, slug, nombre, activo, created_at")
+          .eq("group_id", groupId)
+          .order("nombre", { ascending: true }),
+      ]);
+      if (projRes.error) throw projRes.error;
+      const list = (projRes.data ?? []) as ProjectProgressRow[];
       setProjects(list);
+      if (!catRes.error && Array.isArray(catRes.data)) {
+        setCategories(catRes.data as ProjectCategoryRow[]);
+      }
 
       if (list.length > 0) {
         const ids = list.map((p) => p.project_id);
@@ -127,6 +140,79 @@ export function ProjectsTab({
   useEffect(() => {
     loadProjects();
   }, [loadProjects]);
+
+  async function handleAddCategory(e: React.FormEvent) {
+    e.preventDefault();
+    if (!isAdmin || !newCatName.trim()) return;
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+
+    const cleanName = newCatName.trim();
+    const slug = cleanName
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_|_$/g, "");
+
+    if (!slug) {
+      setErrorMsg("Ingresa un nombre de categoría válido.");
+      return;
+    }
+
+    setSavingCat(true);
+    setErrorMsg(null);
+    try {
+      const { error } = await supabase.from("project_categories").insert({
+        group_id: groupId,
+        slug,
+        nombre: cleanName,
+        activo: true,
+        created_by: currentUserId,
+      });
+      if (error) throw error;
+      setNewCatName("");
+      await loadProjects();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "No se pudo crear la categoría."
+      );
+    } finally {
+      setSavingCat(false);
+    }
+  }
+
+  async function handleToggleCategory(cat: ProjectCategoryRow) {
+    if (!isAdmin) return;
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+    const { error } = await supabase
+      .from("project_categories")
+      .update({ activo: !cat.activo })
+      .eq("id", cat.id)
+      .eq("group_id", groupId);
+    if (error) {
+      setErrorMsg(error.message);
+      return;
+    }
+    await loadProjects();
+  }
+
+  function getCategoryLabel(slug: string): string {
+    const found = categories.find((c) => c.slug === slug);
+    if (found) return found.nombre;
+    return DEFAULT_CATEGORY_LABELS[slug] ?? slug;
+  }
+
+  const activeCategoryOptions =
+    categories.filter((c) => c.activo).length > 0
+      ? categories
+          .filter((c) => c.activo)
+          .map((c) => ({ slug: c.slug, nombre: c.nombre }))
+      : Object.entries(DEFAULT_CATEGORY_LABELS).map(([slug, nombre]) => ({
+          slug,
+          nombre,
+        }));
 
   async function handleCreateProject(e: React.FormEvent) {
     e.preventDefault();
@@ -278,6 +364,16 @@ export function ProjectsTab({
             <RefreshCw className="h-3.5 w-3.5" />
             Actualizar
           </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setShowCatPanel((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50 px-3 py-2 text-xs font-semibold text-brand-800 hover:bg-brand-100"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Categorías
+            </button>
+          )}
           {canManageProjects && (
             <button
               type="button"
@@ -295,6 +391,55 @@ export function ProjectsTab({
         <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs font-medium text-red-800">
           <AlertCircle className="h-4 w-4 shrink-0" />
           {errorMsg}
+        </div>
+      )}
+
+      {showCatPanel && isAdmin && (
+        <div className="space-y-3 rounded-2xl border border-brand-200 bg-white p-5 shadow-sm">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              Gestionar Categorías de Proyectos (Solo Administrador)
+            </h3>
+            <p className="text-xs text-slate-500">
+              Agrega nuevas categorías (ej. Parques y jardines, Desagüe, Cámaras,
+              Titulación) o desactiva las que no uses.
+            </p>
+          </div>
+          <form onSubmit={handleAddCategory} className="flex gap-2">
+            <input
+              required
+              value={newCatName}
+              onChange={(e) => setNewCatName(e.target.value)}
+              placeholder="Ej. Parques y jardines"
+              className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+            />
+            <button
+              type="submit"
+              disabled={savingCat || !newCatName.trim()}
+              className="rounded-xl bg-brand-800 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-900 disabled:opacity-50"
+            >
+              {savingCat ? "..." : "+ Agregar categoría"}
+            </button>
+          </form>
+          {categories.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {categories.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => handleToggleCategory(c)}
+                  title="Clic para activar o desactivar"
+                  className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                    c.activo
+                      ? "bg-emerald-100 text-emerald-900 hover:bg-emerald-200"
+                      : "bg-slate-100 text-slate-400 line-through hover:bg-slate-200"
+                  }`}
+                >
+                  {c.nombre}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -324,9 +469,9 @@ export function ProjectsTab({
               onChange={(e) => setCategoria(e.target.value as ProjectCategory)}
               className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
             >
-              {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
-                <option key={k} value={k}>
-                  {label}
+              {activeCategoryOptions.map((c) => (
+                <option key={c.slug} value={c.slug}>
+                  {c.nombre}
                 </option>
               ))}
             </select>
@@ -399,7 +544,7 @@ export function ProjectsTab({
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-xs font-semibold text-brand-800">
-                        {CATEGORY_LABELS[p.categoria]}
+                        {getCategoryLabel(p.categoria)}
                       </span>
                       <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
                         {STATUS_LABELS[p.estado]}

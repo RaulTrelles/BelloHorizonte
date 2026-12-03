@@ -75,7 +75,7 @@ async function loadPublicPortalData(): Promise<{
       supabase
         .from("announcements")
         .select(
-          "id, group_id, author_id, titulo, contenido, prioridad, publicado, published_at, created_at"
+          "id, group_id, author_id, titulo, contenido, prioridad, publicado, published_at, adjunto_url, adjunto_tipo, adjunto_nombre, created_at"
         )
         .eq("publicado", true)
         .order("published_at", { ascending: false })

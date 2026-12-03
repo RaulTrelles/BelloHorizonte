@@ -1,4 +1,4 @@
-import { Megaphone, AlertTriangle, Info, Clock } from "lucide-react";
+import { Megaphone, AlertTriangle, Info, Clock, FileText } from "lucide-react";
 import type { AnnouncementPriority, AnnouncementRow } from "@/types/database";
 import { formatDateTimePE } from "@/lib/format";
 
@@ -108,6 +108,32 @@ export function AnnouncementsBoard({ announcements }: AnnouncementsBoardProps) {
                     <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-600">
                       {item.contenido}
                     </p>
+                    {item.adjunto_url && item.adjunto_tipo === "imagen" && (
+                      <a
+                        href={item.adjunto_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-3 block overflow-hidden rounded-xl border border-slate-200"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={item.adjunto_url}
+                          alt={item.adjunto_nombre || item.titulo}
+                          className="max-h-64 w-full object-cover"
+                        />
+                      </a>
+                    )}
+                    {item.adjunto_url && item.adjunto_tipo === "pdf" && (
+                      <a
+                        href={item.adjunto_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-3 inline-flex items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-3.5 py-2 text-xs font-semibold text-brand-800 hover:bg-brand-100"
+                      >
+                        <FileText className="h-4 w-4" />
+                        Ver PDF ({item.adjunto_nombre || "comunicado.pdf"})
+                      </a>
+                    )}
                   </div>
                 </article>
               );

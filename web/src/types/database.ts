@@ -104,6 +104,9 @@ export interface AnnouncementRow {
   prioridad: AnnouncementPriority;
   publicado: boolean;
   published_at: string;
+  adjunto_url?: string | null;
+  adjunto_tipo?: "imagen" | "pdf" | null;
+  adjunto_nombre?: string | null;
   created_at: string;
 }
 
@@ -241,14 +244,16 @@ export interface RosterRow {
   created_at: string;
 }
 
-export type ProjectCategory =
-  | "agua"
-  | "luz"
-  | "pistas"
-  | "seguridad"
-  | "legal"
-  | "infraestructura"
-  | "otro";
+export type ProjectCategory = string;
+
+export interface ProjectCategoryRow {
+  id: string;
+  group_id: string;
+  slug: string;
+  nombre: string;
+  activo: boolean;
+  created_at: string;
+}
 
 export type ProjectStatus =
   | "propuesta"
