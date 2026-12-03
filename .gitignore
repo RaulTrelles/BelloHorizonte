@@ -22,6 +22,11 @@ android-app/keystore.*
 
 # Logs locales del Agent Harness
 .agents/logs/
+# Padrones locales con DNIs (Ley 29733 — NUNCA versionar)
+Mejoras/padron_*.csv
+Mejoras/padron_*.sql
+mejoras/padron_*.csv
+mejoras/padron_*.sql
 
 # ==============================================================================
 # Dependencias y Builds
