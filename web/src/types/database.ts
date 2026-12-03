@@ -1,5 +1,11 @@
-export type MemberRole = "admin" | "presidente" | "secretario" | "miembro";
-export type MemberStatus = "pendiente" | "activo" | "suspendido";
+export type MemberRole =
+  | "admin"
+  | "presidente"
+  | "tesorero"
+  | "secretario"
+  | "suplente"
+  | "miembro";
+export type MemberStatus = "pendiente" | "activo" | "suspendido" | "retirado";
 export type AlertStatus = "activa" | "resuelta" | "falsa_alarma";
 export type AlertAckType = "recibido" | "enterado" | "silenciado_1m";
 export type AnnouncementPriority = "normal" | "importante" | "urgente";
@@ -49,6 +55,9 @@ export interface MembershipRow {
   rol: MemberRole;
   estado: MemberStatus;
   aprobado_por: string | null;
+  retirado_at?: string | null;
+  retirado_por?: string | null;
+  motivo_retiro?: string | null;
   created_at: string;
 }
 
@@ -188,6 +197,8 @@ export interface MinuteRow {
   aprobada_presidente_at: string | null;
   aprobada_secretario_por: string | null;
   aprobada_secretario_at: string | null;
+  aprobada_tesorero_por?: string | null;
+  aprobada_tesorero_at?: string | null;
   created_at: string;
 }
 
@@ -199,4 +210,141 @@ export interface MinuteSignatureRow {
   firmado_at: string;
   firma_texto: string | null;
   dispositivo_meta: Record<string, unknown> | null;
+}
+
+// ============================================================================
+// Expansión v2: Directorio, Padrón DNI, Proyectos, Tesorería y Multas
+// ============================================================================
+
+export interface DirectoryEntry {
+  membership_id: string;
+  user_id: string;
+  nombre: string;
+  rol: MemberRole;
+  etiqueta_rol: string;
+  es_directiva: boolean;
+}
+
+export interface RosterRow {
+  id: string;
+  group_id: string;
+  apellidos_nombres: string;
+  manzana: string | null;
+  lote: string | null;
+  dni: string | null;
+  telefono: string | null;
+  correo: string | null;
+  rol_asignado: MemberRole;
+  linked_user_id: string | null;
+  linked_at: string | null;
+  estado: "activo" | "retirado";
+  created_at: string;
+}
+
+export type ProjectCategory =
+  | "agua"
+  | "luz"
+  | "pistas"
+  | "seguridad"
+  | "legal"
+  | "infraestructura"
+  | "otro";
+
+export type ProjectStatus =
+  | "propuesta"
+  | "aprobado"
+  | "en_tramite"
+  | "en_ejecucion"
+  | "concluido"
+  | "cancelado";
+
+export interface ProjectProgressRow {
+  project_id: string;
+  titulo: string;
+  categoria: ProjectCategory;
+  descripcion: string | null;
+  estado: ProjectStatus;
+  avance_porcentaje: number;
+  meta_recaudacion: number;
+  recaudado_cuotas: number;
+  monto_recaudado_manual: number;
+  total_recaudado: number;
+  porcentaje_recaudacion: number;
+  hitos_totales: number;
+  hitos_completados: number;
+  updated_at: string;
+}
+
+export interface ProjectMilestoneRow {
+  id: string;
+  project_id: string;
+  titulo: string;
+  entidad: string | null;
+  numero_expediente: string | null;
+  estado: "pendiente" | "en_tramite" | "observado" | "completado";
+  fecha_objetivo: string | null;
+  fecha_completado: string | null;
+  observaciones: string | null;
+}
+
+export type FeeConceptType =
+  | "cuota_ordinaria"
+  | "cuota_extraordinaria"
+  | "cuota_proyecto";
+
+export interface FeeConceptRow {
+  id: string;
+  group_id: string;
+  project_id: string | null;
+  titulo: string;
+  tipo: FeeConceptType;
+  monto: number;
+  moneda: string;
+  periodo: string | null;
+  fecha_vencimiento: string | null;
+  created_at: string;
+}
+
+export interface MemberChargeRow {
+  id: string;
+  group_id: string;
+  user_id: string | null;
+  roster_id: string | null;
+  tipo_origen: "cuota" | "multa";
+  fee_concept_id: string | null;
+  fine_id: string | null;
+  descripcion: string;
+  monto_total: number;
+  monto_pagado: number;
+  estado: "pendiente" | "parcial" | "pagado" | "exonerado" | "anulado";
+  fecha_vencimiento: string | null;
+  created_at: string;
+}
+
+export interface AccountStatementRow {
+  charge_id: string;
+  tipo_origen: "cuota" | "multa";
+  descripcion: string;
+  monto_total: number;
+  monto_pagado: number;
+  saldo_pendiente: number;
+  estado: string;
+  fecha_vencimiento: string | null;
+  created_at: string;
+}
+
+export interface AttendanceFineRow {
+  id: string;
+  group_id: string;
+  meeting_id: string;
+  user_id: string | null;
+  roster_id: string | null;
+  monto: number;
+  motivo: string;
+  estado: "propuesta" | "aprobada" | "exonerada" | "rechazada";
+  propuesta_por: string | null;
+  aprobada_por: string | null;
+  aprobada_at: string | null;
+  observacion_revision: string | null;
+  created_at: string;
 }

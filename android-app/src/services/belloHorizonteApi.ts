@@ -31,8 +31,11 @@ import type {
   MinuteStatus,
   OfficialMinutePdfResult,
   ProfileRecord,
+  ProjectProgressRecord,
   RecordingRecord,
   TranscriptRecord,
+  AccountStatementRecord,
+  DirectoryEntry,
 } from '../types/database';
 import { getSupabaseClient } from './supabaseClient';
 
@@ -1311,4 +1314,90 @@ export async function signMinute(params: {
     }
     throw error;
   }
+}
+
+
+// ============================================================================
+// Expansión v2: Roles de Gobernanza, Directorio, Proyectos y Mi Estado de Cuenta
+// ============================================================================
+
+export function canRemoveMembers(role?: MembershipRole | null): boolean {
+  return role === 'admin' || role === 'presidente';
+}
+
+export function canCollectPayments(role?: MembershipRole | null): boolean {
+  return role === 'tesorero' || role === 'admin';
+}
+
+export function canApproveFines(role?: MembershipRole | null): boolean {
+  return role === 'presidente' || role === 'admin';
+}
+
+export function canViewGroupTreasury(role?: MembershipRole | null): boolean {
+  return role === 'tesorero' || role === 'presidente' || role === 'admin';
+}
+
+export async function getGroupDirectory(groupId: string): Promise<DirectoryEntry[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('get_group_directory', {
+    p_group_id: groupId,
+  });
+  if (error) {
+    throw error;
+  }
+  return (data ?? []) as DirectoryEntry[];
+}
+
+export async function removeGroupMember(
+  membershipId: string,
+  motivo?: string | null
+): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.rpc('remove_group_member', {
+    p_membership_id: membershipId,
+    p_motivo: motivo?.trim() || null,
+  });
+  if (error) {
+    throw error;
+  }
+}
+
+export async function linkMyAccountWithRoster(
+  groupId: string,
+  dni: string
+): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.rpc('link_my_account_with_roster', {
+    p_group_id: groupId,
+    p_dni: dni.trim(),
+  });
+  if (error) {
+    throw error;
+  }
+}
+
+export async function getGroupProjectsProgress(
+  groupId: string
+): Promise<ProjectProgressRecord[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('get_group_projects_progress', {
+    p_group_id: groupId,
+  });
+  if (error) {
+    throw error;
+  }
+  return (data ?? []) as ProjectProgressRecord[];
+}
+
+export async function getMyAccountStatement(
+  groupId: string
+): Promise<AccountStatementRecord[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('get_my_account_statement', {
+    p_group_id: groupId,
+  });
+  if (error) {
+    throw error;
+  }
+  return (data ?? []) as AccountStatementRecord[];
 }

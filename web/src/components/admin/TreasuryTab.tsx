@@ -1,0 +1,728 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  Wallet,
+  Plus,
+  RefreshCw,
+  Loader2,
+  AlertCircle,
+  CheckCircle2,
+  XCircle,
+  Eye,
+  Receipt,
+  Gavel,
+} from "lucide-react";
+import { getSupabaseBrowserClient } from "@/lib/supabase";
+import type {
+  AccountStatementRow,
+  AttendanceFineRow,
+  FeeConceptRow,
+  FeeConceptType,
+  MeetingRow,
+  MemberChargeRow,
+  MemberRole,
+  ProjectProgressRow,
+} from "@/types/database";
+
+interface TreasuryTabProps {
+  groupId: string;
+  currentUserId: string;
+  currentRole: MemberRole;
+}
+
+export function TreasuryTab({
+  groupId,
+  currentUserId,
+  currentRole,
+}: TreasuryTabProps) {
+  // Regla innegociable: Presidenta SOLO VE tesorería; solo Tesorera y Admin cobran/crean cuotas.
+  const canCollectPayments =
+    currentRole === "tesorero" || currentRole === "admin";
+  const canApproveFines =
+    currentRole === "presidente" || currentRole === "admin";
+  const canViewGroupTreasury =
+    currentRole === "tesorero" ||
+    currentRole === "presidente" ||
+    currentRole === "admin";
+
+  const [myStatement, setMyStatement] = useState<AccountStatementRow[]>([]);
+  const [concepts, setConcepts] = useState<FeeConceptRow[]>([]);
+  const [charges, setCharges] = useState<MemberChargeRow[]>([]);
+  const [fines, setFines] = useState<AttendanceFineRow[]>([]);
+  const [projects, setProjects] = useState<ProjectProgressRow[]>([]);
+  const [meetings, setMeetings] = useState<MeetingRow[]>([]);
+  const [memberNames, setMemberNames] = useState<Record<string, string>>({});
+  const [rosterNames, setRosterNames] = useState<Record<string, string>>({});
+
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  // Nueva cuota
+  const [feeTitle, setFeeTitle] = useState("");
+  const [feeType, setFeeType] = useState<FeeConceptType>("cuota_ordinaria");
+  const [feeAmount, setFeeAmount] = useState("");
+  const [feeDueDate, setFeeDueDate] = useState("");
+  const [feeProjectId, setFeeProjectId] = useState("");
+
+  // Proponer multas por inasistencia
+  const [fineMeetingId, setFineMeetingId] = useState("");
+  const [fineAmount, setFineAmount] = useState("20");
+
+  const loadData = useCallback(async () => {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+    setLoading(true);
+    setErrorMsg(null);
+
+    try {
+      // 1. Mi Estado de Cuenta (todos los socios activos)
+      const { data: stmtData, error: stmtErr } = await supabase.rpc(
+        "get_my_account_statement",
+        { p_group_id: groupId }
+      );
+      if (stmtErr) throw stmtErr;
+      setMyStatement((stmtData ?? []) as AccountStatementRow[]);
+
+      if (!canViewGroupTreasury) {
+        setLoading(false);
+        return;
+      }
+
+      const [
+        conceptsRes,
+        chargesRes,
+        finesRes,
+        projectsRes,
+        meetingsRes,
+        namesRes,
+        rosterRes,
+      ] = await Promise.all([
+        supabase
+          .from("fee_concepts")
+          .select("*")
+          .eq("group_id", groupId)
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("member_charges")
+          .select("*")
+          .eq("group_id", groupId)
+          .neq("estado", "anulado")
+          .order("created_at", { ascending: false })
+          .limit(200),
+        supabase
+          .from("attendance_fines")
+          .select("*")
+          .eq("group_id", groupId)
+          .order("created_at", { ascending: false })
+          .limit(100),
+        supabase.rpc("get_group_projects_progress", { p_group_id: groupId }),
+        supabase
+          .from("meetings")
+          .select("id, group_id, titulo, fecha, lugar, agenda, estado, created_by, created_at")
+          .eq("group_id", groupId)
+          .order("fecha", { ascending: false })
+          .limit(20),
+        supabase.rpc("get_group_member_names", { p_group_id: groupId }),
+        supabase
+          .from("association_roster")
+          .select("id, apellidos_nombres")
+          .eq("group_id", groupId),
+      ]);
+
+      setConcepts((conceptsRes.data ?? []) as FeeConceptRow[]);
+      setCharges((chargesRes.data ?? []) as MemberChargeRow[]);
+      setFines((finesRes.data ?? []) as AttendanceFineRow[]);
+      setProjects((projectsRes.data ?? []) as ProjectProgressRow[]);
+      setMeetings((meetingsRes.data ?? []) as MeetingRow[]);
+
+      const nMap: Record<string, string> = {};
+      for (const n of (namesRes.data ?? []) as { user_id: string; nombre: string }[]) {
+        nMap[n.user_id] = n.nombre;
+      }
+      setMemberNames(nMap);
+
+      const rMap: Record<string, string> = {};
+      for (const r of (rosterRes.data ?? []) as { id: string; apellidos_nombres: string }[]) {
+        rMap[r.id] = r.apellidos_nombres;
+      }
+      setRosterNames(rMap);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "No se pudo cargar tesorería."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [groupId, canViewGroupTreasury]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  function resolvePersonName(userId: string | null, rosterId: string | null) {
+    if (userId && memberNames[userId]) return memberNames[userId];
+    if (rosterId && rosterNames[rosterId]) return `${rosterNames[rosterId]} (Padrón)`;
+    return "Vecino";
+  }
+
+  async function handleCreateFeeAndAssign(e: React.FormEvent) {
+    e.preventDefault();
+    if (!canCollectPayments || !feeTitle.trim()) return;
+    const monto = Number(feeAmount);
+    if (Number.isNaN(monto) || monto <= 0) {
+      setErrorMsg("El monto de la cuota debe ser mayor a 0.");
+      return;
+    }
+
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+    setSaving(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    try {
+      const { data: created, error } = await supabase
+        .from("fee_concepts")
+        .insert({
+          group_id: groupId,
+          project_id: feeProjectId || null,
+          titulo: feeTitle.trim(),
+          tipo: feeType,
+          monto,
+          fecha_vencimiento: feeDueDate || null,
+          created_by: currentUserId,
+        })
+        .select("id")
+        .single();
+      if (error) throw error;
+
+      const { data: assignedCount, error: genErr } = await supabase.rpc(
+        "generate_charges_for_concept",
+        { p_fee_concept_id: created.id }
+      );
+      if (genErr) throw genErr;
+
+      setFeeTitle("");
+      setFeeAmount("");
+      setFeeDueDate("");
+      setFeeProjectId("");
+      setInfoMsg(
+        `Cuota creada y asignada a ${assignedCount ?? 0} vecinos activos/padrón.`
+      );
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "No se pudo registrar la cuota."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleRegisterPayment(charge: MemberChargeRow) {
+    if (!canCollectPayments) return;
+    const saldo = Math.max(
+      0,
+      Number(charge.monto_total) - Number(charge.monto_pagado)
+    );
+    const rawMonto = window.prompt(
+      `Registrar pago para "${charge.descripcion}" (Saldo pendiente: S/ ${saldo.toFixed(2)}):`,
+      saldo.toFixed(2)
+    );
+    if (rawMonto === null) return;
+    const monto = Number(rawMonto);
+    if (Number.isNaN(monto) || monto <= 0) {
+      setErrorMsg("Monto inválido.");
+      return;
+    }
+    const metodo =
+      window.prompt(
+        "Método de pago (efectivo, yape, plin, transferencia, deposito):",
+        "yape"
+      ) ?? "efectivo";
+    const nroOp = window.prompt("N° de operación / referencia (opcional):", "");
+
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+    setErrorMsg(null);
+    setInfoMsg(null);
+    const { data, error } = await supabase.rpc("register_member_payment", {
+      p_charge_id: charge.id,
+      p_monto: monto,
+      p_metodo: metodo.trim().toLowerCase() || "efectivo",
+      p_nro_operacion: nroOp?.trim() || null,
+      p_observacion: null,
+    });
+    if (error) {
+      setErrorMsg(error.message);
+      return;
+    }
+    setInfoMsg(`Pago registrado. Recibo: ${data?.recibo_numero ?? "OK"}`);
+    await loadData();
+  }
+
+  async function handleProposeFines(e: React.FormEvent) {
+    e.preventDefault();
+    if (!canCollectPayments || !fineMeetingId) return;
+    const monto = Number(fineAmount);
+    if (Number.isNaN(monto) || monto <= 0) return;
+
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+    setSaving(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    try {
+      const { data, error } = await supabase.rpc("propose_attendance_fines", {
+        p_meeting_id: fineMeetingId,
+        p_monto: monto,
+        p_motivo: "Inasistencia a reunión convocada",
+      });
+      if (error) throw error;
+      setInfoMsg(
+        `Se propusieron ${data ?? 0} multas por inasistencia. Quedan pendientes de aprobación de la Presidenta.`
+      );
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "No se pudieron proponer multas."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleReviewFine(
+    fineId: string,
+    decision: "aprobada" | "exonerada"
+  ) {
+    if (!canApproveFines) return;
+    const obs =
+      decision === "exonerada"
+        ? window.prompt("Motivo de exoneración (ej. descanso médico):", "")
+        : null;
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+    setErrorMsg(null);
+    setInfoMsg(null);
+    const { error } = await supabase.rpc("review_attendance_fine", {
+      p_fine_id: fineId,
+      p_decision: decision,
+      p_observacion: obs,
+    });
+    if (error) {
+      setErrorMsg(error.message);
+      return;
+    }
+    setInfoMsg(
+      decision === "aprobada"
+        ? "Multa aprobada y cargada automáticamente al Estado de Cuenta del vecino."
+        : "Multa exonerada (S/ 0.00)."
+    );
+    await loadData();
+  }
+
+  const myBalance = myStatement.reduce(
+    (acc, r) => acc + Number(r.saldo_pendiente || 0),
+    0
+  );
+  const totalCollected = charges.reduce(
+    (acc, c) => acc + Number(c.monto_pagado || 0),
+    0
+  );
+  const totalPending = charges.reduce(
+    (acc, c) =>
+      c.estado === "exonerado" || c.estado === "anulado"
+        ? acc
+        : acc + Math.max(0, Number(c.monto_total) - Number(c.monto_pagado)),
+    0
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Encabezado */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div>
+          <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
+            <Wallet className="h-5 w-5 text-brand-700" />
+            Tesorería, Estado de Cuenta y Multas
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Cada vecino consulta únicamente su propio Estado de Cuenta. Los
+            cobros son exclusivos de Tesorería; las multas las aprueba la
+            Presidenta.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={loadData}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          Actualizar
+        </button>
+      </div>
+
+      {currentRole === "presidente" && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950">
+          <Eye className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <div>
+            <strong>Modo Auditoría (Solo lectura en cobros):</strong> Como
+            Presidenta puedes supervisar balances, deudores y{" "}
+            <strong>aprobar o exonerar multas por inasistencia</strong>, pero el
+            registro de pagos y cuotas corresponde exclusivamente a la{" "}
+            <strong>Tesorera</strong> (protegido por RLS en base de datos).
+          </div>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs font-medium text-red-800">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          {errorMsg}
+        </div>
+      )}
+
+      {infoMsg && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs font-medium text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          {infoMsg}
+        </div>
+      )}
+
+      {/* 1. Mi Estado de Cuenta (privado del usuario actual) */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
+            <Receipt className="h-4 w-4 text-brand-700" />
+            Mi Estado de Cuenta
+          </h3>
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-bold ${
+              myBalance > 0
+                ? "bg-red-100 text-red-800"
+                : "bg-emerald-100 text-emerald-800"
+            }`}
+          >
+            Saldo pendiente: S/ {myBalance.toFixed(2)}
+          </span>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center py-6 text-xs text-slate-500">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            Consultando estado de cuenta…
+          </div>
+        ) : myStatement.length === 0 ? (
+          <p className="mt-3 text-xs text-slate-500">
+            No tienes cuotas ni multas pendientes registradas.
+          </p>
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500">
+                  <th className="pb-2 font-semibold">Concepto</th>
+                  <th className="pb-2 font-semibold">Tipo</th>
+                  <th className="pb-2 font-semibold">Total</th>
+                  <th className="pb-2 font-semibold">Pagado</th>
+                  <th className="pb-2 font-semibold">Saldo</th>
+                  <th className="pb-2 font-semibold">Estado</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {myStatement.map((row) => (
+                  <tr key={row.charge_id}>
+                    <td className="py-2.5 font-medium text-slate-900">
+                      {row.descripcion}
+                    </td>
+                    <td className="py-2.5 capitalize text-slate-600">
+                      {row.tipo_origen}
+                    </td>
+                    <td className="py-2.5">S/ {Number(row.monto_total).toFixed(2)}</td>
+                    <td className="py-2.5 text-emerald-700">
+                      S/ {Number(row.monto_pagado).toFixed(2)}
+                    </td>
+                    <td className="py-2.5 font-bold text-slate-900">
+                      S/ {Number(row.saldo_pendiente).toFixed(2)}
+                    </td>
+                    <td className="py-2.5">
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold capitalize">
+                        {row.estado}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* 2. Panel Directiva de Tesorería (Tesorera opera / Presidenta audita) */}
+      {canViewGroupTreasury && (
+        <>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <p className="text-xs font-semibold text-slate-500">
+                Total Recaudado
+              </p>
+              <p className="mt-1 text-2xl font-bold text-emerald-700">
+                S/ {totalCollected.toFixed(2)}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <p className="text-xs font-semibold text-slate-500">
+                Por Cobrar (Morosidad)
+              </p>
+              <p className="mt-1 text-2xl font-bold text-red-700">
+                S/ {totalPending.toFixed(2)}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <p className="text-xs font-semibold text-slate-500">
+                Conceptos de Cuota
+              </p>
+              <p className="mt-1 text-2xl font-bold text-slate-900">
+                {concepts.length}
+              </p>
+            </div>
+          </div>
+
+          {/* Formulario exclusivo Tesorera / Admin: crear cuota y asignar */}
+          {canCollectPayments && (
+            <div className="grid gap-5 lg:grid-cols-2">
+              <form
+                onSubmit={handleCreateFeeAndAssign}
+                className="space-y-3 rounded-2xl border border-brand-200 bg-white p-5 shadow-sm"
+              >
+                <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                  <Plus className="h-4 w-4 text-brand-700" />
+                  Crear cuota y asignar a todos los vecinos
+                </h3>
+                <input
+                  required
+                  value={feeTitle}
+                  onChange={(e) => setFeeTitle(e.target.value)}
+                  placeholder="Ej. Cuota mensual Diciembre 2026 / Cuota Agua"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={feeType}
+                    onChange={(e) => setFeeType(e.target.value as FeeConceptType)}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  >
+                    <option value="cuota_ordinaria">Cuota ordinaria</option>
+                    <option value="cuota_extraordinaria">
+                      Cuota extraordinaria
+                    </option>
+                    <option value="cuota_proyecto">Cuota de proyecto</option>
+                  </select>
+                  <input
+                    required
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    value={feeAmount}
+                    onChange={(e) => setFeeAmount(e.target.value)}
+                    placeholder="Monto (S/)"
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="date"
+                    value={feeDueDate}
+                    onChange={(e) => setFeeDueDate(e.target.value)}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  />
+                  <select
+                    value={feeProjectId}
+                    onChange={(e) => setFeeProjectId(e.target.value)}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  >
+                    <option value="">Sin proyecto vinculado</option>
+                    {projects.map((pr) => (
+                      <option key={pr.project_id} value={pr.project_id}>
+                        Proyecto: {pr.titulo}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="w-full rounded-xl bg-brand-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-brand-900 disabled:opacity-50"
+                >
+                  Crear cuota y generar cargos
+                </button>
+              </form>
+
+              <form
+                onSubmit={handleProposeFines}
+                className="space-y-3 rounded-2xl border border-amber-200 bg-white p-5 shadow-sm"
+              >
+                <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                  <Gavel className="h-4 w-4 text-amber-700" />
+                  Proponer multas por inasistencia (Tesorera → Presidenta)
+                </h3>
+                <select
+                  required
+                  value={fineMeetingId}
+                  onChange={(e) => setFineMeetingId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                >
+                  <option value="">Selecciona una reunión…</option>
+                  {meetings.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.titulo} ({m.estado})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  required
+                  type="number"
+                  min="1"
+                  step="0.01"
+                  value={fineAmount}
+                  onChange={(e) => setFineAmount(e.target.value)}
+                  placeholder="Monto multa por inasistencia (S/)"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={saving || !fineMeetingId}
+                  className="w-full rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                >
+                  Generar multas propuestas para aprobación
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* Bandeja de Multas por Inasistencia */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h3 className="text-sm font-bold text-slate-900">
+              Multas por Inasistencia ({fines.length})
+            </h3>
+            {fines.length === 0 ? (
+              <p className="mt-2 text-xs text-slate-500">
+                No hay multas registradas todavía.
+              </p>
+            ) : (
+              <div className="mt-3 divide-y divide-slate-100">
+                {fines.map((f) => (
+                  <div
+                    key={f.id}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
+                  >
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {resolvePersonName(f.user_id, f.roster_id)} · S/{" "}
+                        {Number(f.monto).toFixed(2)}
+                      </p>
+                      <p className="text-slate-500">{f.motivo}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold capitalize">
+                        {f.estado}
+                      </span>
+                      {canApproveFines && f.estado === "propuesta" && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleReviewFine(f.id, "aprobada")}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Aprobar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleReviewFine(f.id, "exonerada")}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                            Exonerar
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Control de Cobranza y Deudores */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h3 className="text-sm font-bold text-slate-900">
+              Control de Cuotas y Morosidad ({charges.length})
+            </h3>
+            {charges.length === 0 ? (
+              <p className="mt-2 text-xs text-slate-500">
+                Aún no se han generado cargos de cuotas.
+              </p>
+            ) : (
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500">
+                      <th className="pb-2 font-semibold">Vecino</th>
+                      <th className="pb-2 font-semibold">Concepto</th>
+                      <th className="pb-2 font-semibold">Monto</th>
+                      <th className="pb-2 font-semibold">Pagado</th>
+                      <th className="pb-2 font-semibold">Estado</th>
+                      {canCollectPayments && (
+                        <th className="pb-2 text-right font-semibold">
+                          Acción
+                        </th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {charges.map((c) => (
+                      <tr key={c.id}>
+                        <td className="py-2 font-semibold text-slate-900">
+                          {resolvePersonName(c.user_id, c.roster_id)}
+                        </td>
+                        <td className="py-2 text-slate-600">{c.descripcion}</td>
+                        <td className="py-2">S/ {Number(c.monto_total).toFixed(2)}</td>
+                        <td className="py-2 text-emerald-700">
+                          S/ {Number(c.monto_pagado).toFixed(2)}
+                        </td>
+                        <td className="py-2">
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold capitalize">
+                            {c.estado}
+                          </span>
+                        </td>
+                        {canCollectPayments && (
+                          <td className="py-2 text-right">
+                            {c.estado !== "pagado" &&
+                              c.estado !== "exonerado" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRegisterPayment(c)}
+                                  className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                                >
+                                  Registrar pago
+                                </button>
+                              )}
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

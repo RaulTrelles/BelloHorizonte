@@ -1,5 +1,11 @@
-export type MembershipRole = 'admin' | 'presidente' | 'secretario' | 'miembro';
-export type MembershipStatus = 'pendiente' | 'activo' | 'suspendido';
+export type MembershipRole =
+  | 'admin'
+  | 'presidente'
+  | 'tesorero'
+  | 'secretario'
+  | 'suplente'
+  | 'miembro';
+export type MembershipStatus = 'pendiente' | 'activo' | 'suspendido' | 'retirado';
 export type AlertStatus = 'activa' | 'resuelta' | 'falsa_alarma';
 export type AlertAckType = 'recibido' | 'enterado' | 'silenciado_1m';
 export type AnnouncementPriority = 'normal' | 'importante' | 'urgente';
@@ -219,4 +225,43 @@ export interface MeetingDetailsBundle {
   presidentApproverName: string | null;
   secretaryApproverName: string | null;
   signatures: Array<MinuteSignatureRecord & { userName: string }>;
+}
+
+// Expansión v2: Directorio (Nombre + Cargo/Vecino), Proyectos y Mi Estado de Cuenta
+export interface DirectoryEntry {
+  membership_id: string;
+  user_id: string;
+  nombre: string;
+  rol: MembershipRole;
+  etiqueta_rol: string;
+  es_directiva: boolean;
+}
+
+export interface ProjectProgressRecord {
+  project_id: string;
+  titulo: string;
+  categoria: string;
+  descripcion: string | null;
+  estado: string;
+  avance_porcentaje: number;
+  meta_recaudacion: number;
+  recaudado_cuotas: number;
+  monto_recaudado_manual: number;
+  total_recaudado: number;
+  porcentaje_recaudacion: number;
+  hitos_totales: number;
+  hitos_completados: number;
+  updated_at: string;
+}
+
+export interface AccountStatementRecord {
+  charge_id: string;
+  tipo_origen: 'cuota' | 'multa';
+  descripcion: string;
+  monto_total: number;
+  monto_pagado: number;
+  saldo_pendiente: number;
+  estado: string;
+  fecha_vencimiento: string | null;
+  created_at: string;
 }

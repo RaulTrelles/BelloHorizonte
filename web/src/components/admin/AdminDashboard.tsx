@@ -8,6 +8,8 @@ import {
   Siren,
   Megaphone,
   CalendarDays,
+  FolderKanban,
+  Wallet,
   LogOut,
   ShieldAlert,
   Loader2,
@@ -24,10 +26,25 @@ import { MembersTab } from "@/components/admin/MembersTab";
 import { AlertsTab } from "@/components/admin/AlertsTab";
 import { AnnouncementsTab } from "@/components/admin/AnnouncementsTab";
 import { MeetingsTab } from "@/components/admin/MeetingsTab";
+import { ProjectsTab } from "@/components/admin/ProjectsTab";
+import { TreasuryTab } from "@/components/admin/TreasuryTab";
 
-type AdminTab = "miembros" | "alertas" | "comunicados" | "reuniones";
+type AdminTab =
+  | "miembros"
+  | "alertas"
+  | "proyectos"
+  | "tesoreria"
+  | "comunicados"
+  | "reuniones";
 
-const ALLOWED_ADMIN_ROLES: MemberRole[] = ["admin", "presidente", "secretario"];
+const ALLOWED_PORTAL_ROLES: MemberRole[] = [
+  "admin",
+  "presidente",
+  "tesorero",
+  "secretario",
+  "suplente",
+  "miembro",
+];
 
 interface ManagedGroup {
   group: GroupRow;
@@ -80,13 +97,13 @@ export function AdminDashboard() {
         setUserId(session.user.id);
         setUserEmail(session.user.email ?? null);
 
-        // Consultar membresías activas con rol directivo o admin
+        // Consultar membresías activas (todos los 6 roles activos)
         const { data: membershipsData, error: mErr } = await supabase
           .from("memberships")
           .select("id, group_id, user_id, rol, estado, aprobado_por, created_at")
           .eq("user_id", session.user.id)
           .eq("estado", "activo")
-          .in("rol", ALLOWED_ADMIN_ROLES);
+          .in("rol", ALLOWED_PORTAL_ROLES);
 
         if (mErr) throw mErr;
 
@@ -309,13 +326,33 @@ export function AdminDashboard() {
         {(
           [
             { id: "alertas", label: "Alertas (En vivo)", Icon: Siren },
-            { id: "miembros", label: "Miembros y Código", Icon: Users },
-            { id: "comunicados", label: "Comunicados", Icon: Megaphone },
+            {
+              id: "miembros",
+              label:
+                membership.rol === "admin" ||
+                membership.rol === "presidente" ||
+                membership.rol === "tesorero"
+                  ? "Vecinos y Padrón"
+                  : "Directorio Vecinos",
+              Icon: Users,
+            },
+            { id: "proyectos", label: "Proyectos y Avance", Icon: FolderKanban },
+            {
+              id: "tesoreria",
+              label:
+                membership.rol === "admin" ||
+                membership.rol === "presidente" ||
+                membership.rol === "tesorero"
+                  ? "Tesorería y Multas"
+                  : "Mi Estado de Cuenta",
+              Icon: Wallet,
+            },
             {
               id: "reuniones",
               label: "Reuniones y Actas",
               Icon: CalendarDays,
             },
+            { id: "comunicados", label: "Comunicados", Icon: Megaphone },
           ] as const
         ).map(({ id, label, Icon }) => {
           const active = activeTab === id;
@@ -351,6 +388,22 @@ export function AdminDashboard() {
 
         {activeTab === "alertas" && (
           <AlertsTab
+            groupId={group.id}
+            currentUserId={userId}
+            currentRole={membership.rol}
+          />
+        )}
+
+        {activeTab === "proyectos" && (
+          <ProjectsTab
+            groupId={group.id}
+            currentUserId={userId}
+            currentRole={membership.rol}
+          />
+        )}
+
+        {activeTab === "tesoreria" && (
+          <TreasuryTab
             groupId={group.id}
             currentUserId={userId}
             currentRole={membership.rol}

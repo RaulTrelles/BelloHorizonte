@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AdminScreen } from './screens/AdminScreen';
+import { CommunityScreen } from './screens/CommunityScreen';
 import { HistoryScreen } from './screens/HistoryScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { JoinScreen } from './screens/JoinScreen';
@@ -45,7 +46,7 @@ import { getSupabaseClient, isSupabaseConfigured } from './services/supabaseClie
 import type { ActiveAlarmState } from './types/alarm';
 import type { MembershipWithGroup, ProfileRecord } from './types/database';
 
-type MainTab = 'home' | 'meetings' | 'history' | 'admin';
+type MainTab = 'home' | 'community' | 'meetings' | 'history' | 'admin';
 
 function extractUserDisplayName(session: Session | null, profile: ProfileRecord | null): string {
   if (profile?.nombre?.trim()) {
@@ -325,6 +326,12 @@ export default function App(): React.JSX.Element {
                   onSignedOut={loadUserContext}
                 />
               )}
+              {activeTab === 'community' && (
+                <CommunityScreen
+                  membership={membership}
+                  currentUserId={session.user.id}
+                />
+              )}
               {activeTab === 'meetings' && (
                 <MeetingsScreen
                   membership={membership}
@@ -357,6 +364,14 @@ export default function App(): React.JSX.Element {
             onPress={() => {
               setShowPermissionsScreen(false);
               setActiveTab('home');
+            }}
+          />
+          <TabItem
+            label="Comunidad"
+            active={!showPermissionsScreen && activeTab === 'community'}
+            onPress={() => {
+              setShowPermissionsScreen(false);
+              setActiveTab('community');
             }}
           />
           <TabItem

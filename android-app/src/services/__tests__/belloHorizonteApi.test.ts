@@ -49,8 +49,12 @@ import {
   buildMeetingChunkStoragePath,
   buildPanicAlertWhatsAppText,
   buildWhatsAppShareUrl,
+  canApproveFines,
+  canCollectPayments,
   canManageMeetings,
+  canRemoveMembers,
   canUseAdminTestControls,
+  canViewGroupTreasury,
   closePanicAlert,
   confirmMinuteByRole,
   CooldownActiveError,
@@ -58,7 +62,10 @@ import {
   deleteMyAccount,
   extractOAuthCallbackParams,
   generateOfficialMinutePdf,
+  getGroupDirectory,
   getGroupInviteCode,
+  getGroupProjectsProgress,
+  getMyAccountStatement,
   getPublicMinutePdfUrl,
   GROUPS_SAFE_COLUMNS,
   isCooldownError,
@@ -68,6 +75,7 @@ import {
   OAUTH_REDIRECT_URI,
   PROFILES_SAFE_COLUMNS,
   regenerateGroupInviteCode,
+  removeGroupMember,
   resolveAuthEmail,
   signInWithGoogle,
   updateMyFcmToken,
@@ -401,5 +409,50 @@ describe('belloHorizonteApi', () => {
     expect(isSyntheticPhoneEmail('vecino@gmail.com')).toBe(false);
     expect(isSyntheticPhoneEmail(null)).toBe(false);
     expect(isSyntheticPhoneEmail(undefined)).toBe(false);
+  });
+
+  it('aplica matriz de permisos v2 (Presidenta no cobra, solo retira/aprueba multas; Tesorera cobra)', async () => {
+    expect(canRemoveMembers('admin')).toBe(true);
+    expect(canRemoveMembers('presidente')).toBe(true);
+    expect(canRemoveMembers('tesorero')).toBe(false);
+    expect(canRemoveMembers('secretario')).toBe(false);
+    expect(canRemoveMembers('suplente')).toBe(false);
+    expect(canRemoveMembers('miembro')).toBe(false);
+
+    expect(canCollectPayments('tesorero')).toBe(true);
+    expect(canCollectPayments('admin')).toBe(true);
+    expect(canCollectPayments('presidente')).toBe(false);
+    expect(canCollectPayments('miembro')).toBe(false);
+
+    expect(canApproveFines('presidente')).toBe(true);
+    expect(canApproveFines('admin')).toBe(true);
+    expect(canApproveFines('tesorero')).toBe(false);
+
+    expect(canViewGroupTreasury('presidente')).toBe(true);
+    expect(canViewGroupTreasury('tesorero')).toBe(true);
+    expect(canViewGroupTreasury('miembro')).toBe(false);
+
+    mockRpc
+      .mockResolvedValueOnce({ data: [], error: null })
+      .mockResolvedValueOnce({ data: null, error: null })
+      .mockResolvedValueOnce({ data: [], error: null })
+      .mockResolvedValueOnce({ data: [], error: null });
+
+    await getGroupDirectory('grp-1');
+    await removeGroupMember('mem-1', 'Cambio de domicilio');
+    await getGroupProjectsProgress('grp-1');
+    await getMyAccountStatement('grp-1');
+
+    expect(mockRpc).toHaveBeenNthCalledWith(1, 'get_group_directory', { p_group_id: 'grp-1' });
+    expect(mockRpc).toHaveBeenNthCalledWith(2, 'remove_group_member', {
+      p_membership_id: 'mem-1',
+      p_motivo: 'Cambio de domicilio',
+    });
+    expect(mockRpc).toHaveBeenNthCalledWith(3, 'get_group_projects_progress', {
+      p_group_id: 'grp-1',
+    });
+    expect(mockRpc).toHaveBeenNthCalledWith(4, 'get_my_account_statement', {
+      p_group_id: 'grp-1',
+    });
   });
 });

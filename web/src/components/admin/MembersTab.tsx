@@ -22,11 +22,13 @@ import {
   PROFILE_SAFE_COLUMNS,
 } from "@/lib/supabase";
 import type {
+  DirectoryEntry,
   GroupMemberName,
   MemberRole,
   MemberStatus,
   MembershipRow,
   ProfileRow,
+  RosterRow,
 } from "@/types/database";
 import { formatDateTimePE } from "@/lib/format";
 
@@ -46,15 +48,27 @@ interface EnrichedMember {
 
 const ROLE_LABELS: Record<MemberRole, string> = {
   admin: "Administrador",
-  presidente: "Presidente",
-  secretario: "Secretario",
+  presidente: "Presidenta",
+  tesorero: "Tesorera",
+  secretario: "Secretaria",
+  suplente: "Suplente",
   miembro: "Vecino",
 };
+
+const ALL_ROLES: MemberRole[] = [
+  "miembro",
+  "presidente",
+  "tesorero",
+  "secretario",
+  "suplente",
+  "admin",
+];
 
 const STATUS_BADGES: Record<MemberStatus, string> = {
   pendiente: "bg-amber-100 text-amber-800 ring-1 ring-inset ring-amber-200",
   activo: "bg-emerald-100 text-emerald-800 ring-1 ring-inset ring-emerald-200",
   suspendido: "bg-red-100 text-red-800 ring-1 ring-inset ring-red-200",
+  retirado: "bg-slate-200 text-slate-700 ring-1 ring-inset ring-slate-300",
 };
 
 export function MembersTab({
@@ -63,8 +77,19 @@ export function MembersTab({
   currentRole,
 }: MembersTabProps) {
   const isAdmin = currentRole === "admin";
+  const canApproveOrRemove =
+    currentRole === "admin" || currentRole === "presidente";
+  const canManageRoster =
+    currentRole === "admin" ||
+    currentRole === "presidente" ||
+    currentRole === "tesorero";
 
   const [members, setMembers] = useState<EnrichedMember[]>([]);
+  const [directory, setDirectory] = useState<DirectoryEntry[]>([]);
+  const [roster, setRoster] = useState<RosterRow[]>([]);
+  const [csvText, setCsvText] = useState("");
+  const [importingCsv, setImportingCsv] = useState(false);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<"todos" | MemberStatus>(
     "todos"
   );
@@ -94,33 +119,58 @@ export function MembersTab({
     setErrorMsg(null);
 
     try {
-      const { data: membershipsData, error: mErr } = await supabase
-        .from("memberships")
-        .select("id, group_id, user_id, rol, estado, aprobado_por, created_at")
-        .eq("group_id", groupId)
-        .order("created_at", { ascending: false });
+      // Directorio público (Nombre + Cargo/Vecino) visible para todos los socios activos
+      const { data: dirData } = await supabase.rpc("get_group_directory", {
+        p_group_id: groupId,
+      });
+      if (Array.isArray(dirData)) {
+        setDirectory(dirData as DirectoryEntry[]);
+      }
 
-      if (mErr) throw mErr;
+      if (!canManageRoster) {
+        setLoading(false);
+        return;
+      }
 
-      const rows = (membershipsData ?? []) as MembershipRow[];
+      const [membershipsRes, rosterRes] = await Promise.all([
+        supabase
+          .from("memberships")
+          .select(
+            "id, group_id, user_id, rol, estado, aprobado_por, retirado_at, retirado_por, motivo_retiro, created_at"
+          )
+          .eq("group_id", groupId)
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("association_roster")
+          .select("*")
+          .eq("group_id", groupId)
+          .order("apellidos_nombres", { ascending: true }),
+      ]);
+
+      if (membershipsRes.error) throw membershipsRes.error;
+      if (!rosterRes.error && Array.isArray(rosterRes.data)) {
+        setRoster(rosterRes.data as RosterRow[]);
+      }
+
+      const rows = (membershipsRes.data ?? []) as MembershipRow[];
       const userIds = Array.from(new Set(rows.map((r) => r.user_id)));
 
       const profileMap = new Map<string, Partial<ProfileRow>>();
 
       if (userIds.length > 0) {
-        if (isAdmin) {
+        if (canManageRoster) {
           // Columnas explícitas sin fcm_token (respetando privilegios de columna)
           const { data: profilesData, error: pErr } = await supabase
             .from("profiles")
             .select(PROFILE_SAFE_COLUMNS)
             .in("id", userIds);
 
-          if (pErr) throw pErr;
-          for (const p of (profilesData ?? []) as ProfileRow[]) {
-            profileMap.set(p.id, p);
+          if (!pErr && profilesData) {
+            for (const p of profilesData as ProfileRow[]) {
+              profileMap.set(p.id, p);
+            }
           }
         } else {
-          // Directiva no-admin: usar RPC get_group_member_names (minimización Ley 29733)
           const { data: namesData, error: nErr } = await supabase.rpc(
             "get_group_member_names",
             { p_group_id: groupId }
@@ -154,7 +204,7 @@ export function MembersTab({
     } finally {
       setLoading(false);
     }
-  }, [groupId, isAdmin]);
+  }, [groupId, canManageRoster]);
 
   const loadInviteCode = useCallback(async () => {
     if (!isAdmin) return;
@@ -234,14 +284,34 @@ export function MembersTab({
     membershipId: string,
     nextStatus: MemberStatus
   ) {
-    if (!isAdmin) return;
+    if (!canApproveOrRemove) return;
     const supabase = getSupabaseBrowserClient();
     if (!supabase) return;
 
     setActionLoadingId(membershipId);
     setErrorMsg(null);
+    setInfoMsg(null);
 
     try {
+      if (nextStatus === "retirado") {
+        const motivo = window.prompt(
+          "Indica el motivo del retiro del vecino (quedará auditado):",
+          "Retiro aprobado por directiva"
+        );
+        if (motivo === null) {
+          setActionLoadingId(null);
+          return;
+        }
+        const { error } = await supabase.rpc("remove_group_member", {
+          p_membership_id: membershipId,
+          p_motivo: motivo.trim() || null,
+        });
+        if (error) throw error;
+        setInfoMsg("Vecino retirado del grupo (baja lógica auditada).");
+        await loadMembers();
+        return;
+      }
+
       const updatePayload: {
         estado: MemberStatus;
         aprobado_por?: string;
@@ -270,6 +340,83 @@ export function MembersTab({
     }
   }
 
+  async function handleChangeRole(membershipId: string, nextRole: MemberRole) {
+    if (!isAdmin) return;
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+    setActionLoadingId(membershipId);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    try {
+      const { error } = await supabase.rpc("update_member_role", {
+        p_membership_id: membershipId,
+        p_new_role: nextRole,
+      });
+      if (error) throw error;
+      setInfoMsg(`Rol actualizado a ${ROLE_LABELS[nextRole]}.`);
+      await loadMembers();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "No se pudo cambiar el rol."
+      );
+    } finally {
+      setActionLoadingId(null);
+    }
+  }
+
+  async function handleImportRosterCsv(e: React.FormEvent) {
+    e.preventDefault();
+    if (!canManageRoster || !csvText.trim()) return;
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+
+    setImportingCsv(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    try {
+      const lines = csvText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0 && !l.toLowerCase().startsWith("apellidos"));
+
+      const rows = lines
+        .map((line) => {
+          const [apellidos_nombres, manzana, lote, dni] = line
+            .split(/[;,]/)
+            .map((c) => c.trim());
+          return {
+            group_id: groupId,
+            apellidos_nombres: apellidos_nombres || "",
+            manzana: manzana || null,
+            lote: lote || null,
+            dni: dni ? dni.replace(/[^0-9]/g, "") : null,
+            created_by: currentUserId,
+          };
+        })
+        .filter((r) => r.apellidos_nombres.length > 0);
+
+      if (rows.length === 0) {
+        setErrorMsg("No se detectaron filas válidas (formato: Apellidos y Nombres, Mz, Lote, DNI).");
+        return;
+      }
+
+      const { error } = await supabase.from("association_roster").upsert(rows, {
+        onConflict: "group_id,dni",
+        ignoreDuplicates: true,
+      });
+      if (error) throw error;
+      setCsvText("");
+      setInfoMsg(`Se procesaron ${rows.length} registros en el Padrón Oficial.`);
+      await loadMembers();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Error al cargar el padrón CSV."
+      );
+    } finally {
+      setImportingCsv(false);
+    }
+  }
+
   const counts = {
     todos: members.length,
     pendiente: members.filter((m) => m.membership.estado === "pendiente")
@@ -277,6 +424,7 @@ export function MembersTab({
     activo: members.filter((m) => m.membership.estado === "activo").length,
     suspendido: members.filter((m) => m.membership.estado === "suspendido")
       .length,
+    retirado: members.filter((m) => m.membership.estado === "retirado").length,
   };
 
   const filteredMembers =
@@ -284,8 +432,67 @@ export function MembersTab({
       ? members
       : members.filter((m) => m.membership.estado === filterStatus);
 
+  // Vista de Directorio Público (Nombre + Cargo/Vecino) para socios que no son Admin/Presidenta/Tesorera
+  if (!canManageRoster) {
+    return (
+      <div className="space-y-4">
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Directorio de Vecinos Registrados ({directory.length})
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Listado oficial de socios activos (Ley 29733: solo nombre y cargo).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={loadMembers}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Actualizar
+            </button>
+          </div>
+          {loading ? (
+            <div className="flex items-center justify-center py-10 text-xs text-slate-500">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              Cargando directorio…
+            </div>
+          ) : (
+            <div className="mt-4 divide-y divide-slate-100">
+              {directory.map((d) => (
+                <div
+                  key={d.membership_id}
+                  className="flex items-center justify-between py-2.5 text-sm"
+                >
+                  <span className="font-semibold text-slate-900">{d.nombre}</span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                      d.es_directiva
+                        ? "bg-brand-100 text-brand-800"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {d.etiqueta_rol}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
+      {infoMsg && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs font-semibold text-emerald-800">
+          {infoMsg}
+        </div>
+      )}
       {/* Tarjeta de Código de Invitación (solo admin activo) */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -374,6 +581,7 @@ export function MembersTab({
               { key: "pendiente", label: "Pendientes" },
               { key: "activo", label: "Activos" },
               { key: "suspendido", label: "Suspendidos" },
+              { key: "retirado", label: "Retirados" },
             ] as const
           ).map((tab) => (
             <button
@@ -482,8 +690,29 @@ export function MembersTab({
                       </div>
                     </div>
 
-                    {isAdmin && (
+                    {canApproveOrRemove && (
                       <div className="flex flex-wrap items-center gap-2">
+                        {isAdmin && membership.estado === "activo" && (
+                          <select
+                            aria-label="Cambiar rol"
+                            disabled={busy}
+                            value={membership.rol}
+                            onChange={(e) =>
+                              handleChangeRole(
+                                membership.id,
+                                e.target.value as MemberRole
+                              )
+                            }
+                            className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+                          >
+                            {ALL_ROLES.map((r) => (
+                              <option key={r} value={r}>
+                                {ROLE_LABELS[r]}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+
                         {membership.estado === "pendiente" && (
                           <>
                             <button
@@ -505,12 +734,12 @@ export function MembersTab({
                               type="button"
                               disabled={busy}
                               onClick={() =>
-                                handleUpdateStatus(membership.id, "suspendido")
+                                handleUpdateStatus(membership.id, "retirado")
                               }
                               className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
                             >
                               <UserX className="h-3.5 w-3.5" />
-                              Suspender
+                              Retirar
                             </button>
                           </>
                         )}
@@ -520,7 +749,7 @@ export function MembersTab({
                             type="button"
                             disabled={busy}
                             onClick={() =>
-                              handleUpdateStatus(membership.id, "suspendido")
+                              handleUpdateStatus(membership.id, "retirado")
                             }
                             className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
                           >
@@ -529,11 +758,12 @@ export function MembersTab({
                             ) : (
                               <UserX className="h-3.5 w-3.5" />
                             )}
-                            Suspender
+                            Retirar vecino
                           </button>
                         )}
 
-                        {membership.estado === "suspendido" && (
+                        {(membership.estado === "suspendido" ||
+                          membership.estado === "retirado") && (
                           <button
                             type="button"
                             disabled={busy}
@@ -556,6 +786,66 @@ export function MembersTab({
                 );
               }
             )}
+          </div>
+        )}
+      </div>
+
+      {/* Padrón Oficial Pre-registrado (Carga Masiva CSV con DNI) */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h3 className="text-sm font-bold text-slate-900">
+          Padrón Oficial Pre-registrado ({roster.length} propietarios)
+        </h3>
+        <p className="mt-0.5 text-xs text-slate-500">
+          Carga vecinos antes de que instalen la app (formato CSV:{" "}
+          <code>Apellidos y Nombres, Mz, Lote, DNI</code>). Cuando se registren
+          en la app, heredarán sus cuotas y estado de cuenta.
+        </p>
+
+        <form onSubmit={handleImportRosterCsv} className="mt-3 space-y-2">
+          <textarea
+            rows={3}
+            value={csvText}
+            onChange={(e) => setCsvText(e.target.value)}
+            placeholder="Sandoval Lozano Klintón, B, 5, 73681099"
+            className="w-full rounded-xl border border-slate-300 p-3 font-mono text-xs"
+          />
+          <button
+            type="submit"
+            disabled={importingCsv || !csvText.trim()}
+            className="rounded-xl bg-brand-800 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-900 disabled:opacity-50"
+          >
+            {importingCsv ? "Importando…" : "Importar al Padrón Oficial"}
+          </button>
+        </form>
+
+        {roster.length > 0 && (
+          <div className="mt-4 max-h-64 overflow-y-auto divide-y divide-slate-100 border-t border-slate-100">
+            {roster.map((r) => (
+              <div
+                key={r.id}
+                className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
+              >
+                <div>
+                  <span className="font-semibold text-slate-900">
+                    {r.apellidos_nombres}
+                  </span>
+                  {(r.manzana || r.lote) && (
+                    <span className="ml-2 text-slate-500">
+                      Mz. {r.manzana ?? "-"} Lt. {r.lote ?? "-"}
+                    </span>
+                  )}
+                </div>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                    r.linked_user_id
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  {r.linked_user_id ? "Vinculado en App" : "Pendiente de App"}
+                </span>
+              </div>
+            ))}
           </div>
         )}
       </div>
