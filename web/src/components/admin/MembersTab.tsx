@@ -51,6 +51,8 @@ const ROLE_LABELS: Record<MemberRole, string> = {
   presidente: "Presidenta",
   tesorero: "Tesorera",
   secretario: "Secretaria",
+  fiscal: "Fiscal",
+  vocal: "Vocal",
   suplente: "Suplente",
   miembro: "Vecino",
 };
@@ -60,6 +62,8 @@ const ALL_ROLES: MemberRole[] = [
   "presidente",
   "tesorero",
   "secretario",
+  "fiscal",
+  "vocal",
   "suplente",
   "admin",
 ];
@@ -77,12 +81,17 @@ export function MembersTab({
   currentRole,
 }: MembersTabProps) {
   const isAdmin = currentRole === "admin";
-  const canApproveOrRemove =
-    currentRole === "admin" || currentRole === "presidente";
-  const canManageRoster =
+  // Aprobar solicitudes: Admin, Presidenta, Tesorera, Fiscal o Vocal
+  const canApprovePending =
     currentRole === "admin" ||
     currentRole === "presidente" ||
-    currentRole === "tesorero";
+    currentRole === "tesorero" ||
+    currentRole === "fiscal" ||
+    currentRole === "vocal";
+  // Retirar vecinos: EXCLUSIVO Admin y Presidenta
+  const canApproveOrRemove =
+    currentRole === "admin" || currentRole === "presidente";
+  const canManageRoster = canApprovePending;
 
   const [members, setMembers] = useState<EnrichedMember[]>([]);
   const [directory, setDirectory] = useState<DirectoryEntry[]>([]);
@@ -299,7 +308,8 @@ export function MembersTab({
     membershipId: string,
     nextStatus: MemberStatus
   ) {
-    if (!canApproveOrRemove) return;
+    if (nextStatus === "activo" && !canApprovePending) return;
+    if (nextStatus !== "activo" && !canApproveOrRemove) return;
     const supabase = getSupabaseBrowserClient();
     if (!supabase) return;
 
@@ -308,6 +318,26 @@ export function MembersTab({
     setInfoMsg(null);
 
     try {
+      if (nextStatus === "activo") {
+        // Aprueba y vincula automáticamente por DNI con el Padrón Oficial + transfiere cuotas/multas
+        const { data, error } = await supabase.rpc(
+          "approve_member_and_link_roster",
+          { p_membership_id: membershipId }
+        );
+        if (error) throw error;
+        const res = data as {
+          linked_to_roster?: boolean;
+          charges_transferred?: number;
+        } | null;
+        setInfoMsg(
+          res?.linked_to_roster
+            ? `Vecino aprobado y vinculado automáticamente al Padrón Oficial (${res.charges_transferred ?? 0} cargos vinculados).`
+            : "Vecino aprobado correctamente."
+        );
+        await loadMembers();
+        return;
+      }
+
       if (nextStatus === "retirado") {
         const motivo = window.prompt(
           "Indica el motivo del retiro del vecino (quedará auditado):",
@@ -331,10 +361,6 @@ export function MembersTab({
         estado: MemberStatus;
         aprobado_por?: string;
       } = { estado: nextStatus };
-
-      if (nextStatus === "activo") {
-        updatePayload.aprobado_por = currentUserId;
-      }
 
       const { error } = await supabase
         .from("memberships")
@@ -876,7 +902,7 @@ export function MembersTab({
                       </div>
                     </div>
 
-                    {canApproveOrRemove && (
+                    {(canApprovePending || canApproveOrRemove) && (
                       <div className="flex flex-wrap items-center gap-2">
                         {isAdmin && membership.estado === "activo" && (
                           <select
@@ -899,7 +925,7 @@ export function MembersTab({
                           </select>
                         )}
 
-                        {membership.estado === "pendiente" && (
+                        {membership.estado === "pendiente" && canApprovePending && (
                           <>
                             <button
                               type="button"
@@ -914,23 +940,27 @@ export function MembersTab({
                               ) : (
                                 <UserCheck className="h-3.5 w-3.5" />
                               )}
-                              Aprobar
+                              Aprobar y vincular DNI
                             </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() =>
-                                handleUpdateStatus(membership.id, "retirado")
-                              }
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
-                            >
-                              <UserX className="h-3.5 w-3.5" />
-                              Retirar
-                            </button>
+                            {canApproveOrRemove && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  handleUpdateStatus(membership.id, "retirado")
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+                              >
+                                <UserX className="h-3.5 w-3.5" />
+                                Retirar
+                              </button>
+                            )}
                           </>
                         )}
 
-                        {membership.estado === "activo" && !isSelf && (
+                        {membership.estado === "activo" &&
+                          !isSelf &&
+                          canApproveOrRemove && (
                           <button
                             type="button"
                             disabled={busy}

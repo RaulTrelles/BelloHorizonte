@@ -38,7 +38,9 @@ function LoginFormContent() {
   const redirectTo = getSafeRedirect(searchParams.get("redirect"));
 
   const [mode, setMode] = useState<AuthMode>("login");
+  const [dni, setDni] = useState("");
   const [nombre, setNombre] = useState("");
+  const [telefono, setTelefono] = useState("+51 ");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [consentimiento, setConsentimiento] = useState(false);
@@ -113,8 +115,18 @@ function LoginFormContent() {
     }
 
     if (mode === "register") {
+      const cleanDni = dni.replace(/\D/g, "");
+      if (cleanDni.length !== 8) {
+        setErrorMsg("Ingresa tu número de DNI válido (8 dígitos) para relacionarte con el padrón.");
+        return;
+      }
       if (!nombre.trim()) {
         setErrorMsg("Ingresa tu nombre completo.");
+        return;
+      }
+      const cleanPhone = telefono.replace(/\D/g, "");
+      if (cleanPhone.length < 9) {
+        setErrorMsg("Ingresa tu número de celular válido (Perú +51).");
         return;
       }
       if (password.length < 8) {
@@ -149,12 +161,15 @@ function LoginFormContent() {
         router.replace(redirectTo);
         router.refresh();
       } else {
+        const cleanDni = dni.replace(/\D/g, "");
         const { data, error } = await supabase.auth.signUp({
           email: cleanEmail,
           password,
           options: {
             data: {
               nombre: nombre.trim(),
+              dni: cleanDni,
+              telefono: telefono.trim(),
             },
           },
         });
@@ -165,8 +180,42 @@ function LoginFormContent() {
         }
 
         if (data.session) {
-          router.replace(redirectTo);
-          router.refresh();
+          // Registrar solicitud con DNI + celular + correo (queda pendiente hasta que apruebe directiva)
+          const { data: reqData, error: reqErr } = await supabase.rpc(
+            "request_membership_with_dni",
+            {
+              p_dni: cleanDni,
+              p_nombre: nombre.trim(),
+              p_telefono: telefono.trim(),
+              p_correo: cleanEmail,
+            }
+          );
+
+          if (reqErr) {
+            setErrorMsg(reqErr.message);
+            return;
+          }
+
+          const res = reqData as {
+            found_in_roster?: boolean;
+            roster_name?: string | null;
+            estado?: string;
+          } | null;
+
+          if (res?.estado === "activo") {
+            router.replace(redirectTo);
+            router.refresh();
+            return;
+          }
+
+          setInfoMsg(
+            res?.found_in_roster
+              ? `Solicitud enviada (${res.roster_name ?? nombre.trim()} — DNI encontrado en el Padrón Oficial). Quedarás activo y vinculado a tus cuotas en cuanto la Presidenta, Tesorera, Fiscal, Vocal o Administrador apruebe tu registro.`
+              : "Solicitud enviada con tu DNI, correo y celular. En cuanto la Presidenta, Tesorera, Fiscal, Vocal o Administrador apruebe tu registro, podrás ingresar."
+          );
+          await supabase.auth.signOut();
+          setMode("login");
+          setPassword("");
         } else {
           setInfoMsg(
             "Cuenta creada correctamente. Revisa tu correo electrónico para confirmar tu registro y luego inicia sesión."
@@ -330,29 +379,71 @@ function LoginFormContent() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {mode === "register" && (
-            <div>
-              <label
-                htmlFor="nombre"
-                className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
-              >
-                Nombre completo
-              </label>
-              <div className="relative mt-1.5">
-                <User
-                  className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400"
-                  aria-hidden="true"
-                />
+            <>
+              <div>
+                <label
+                  htmlFor="dni"
+                  className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
+                >
+                  DNI (8 dígitos — para vincular al Padrón Oficial)
+                </label>
                 <input
-                  id="nombre"
+                  id="dni"
                   type="text"
+                  inputMode="numeric"
+                  maxLength={8}
                   required
-                  value={nombre}
-                  onChange={(e) => setNombre(e.target.value)}
-                  placeholder="Ej. María Quispe Mendoza"
-                  className="w-full rounded-xl border border-slate-300 py-2.5 pl-9 pr-3.5 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-200"
+                  value={dni}
+                  onChange={(e) =>
+                    setDni(e.target.value.replace(/\D/g, "").slice(0, 8))
+                  }
+                  placeholder="Ej. 48027278"
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-200"
                 />
               </div>
-            </div>
+
+              <div>
+                <label
+                  htmlFor="nombre"
+                  className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
+                >
+                  Nombre completo
+                </label>
+                <div className="relative mt-1.5">
+                  <User
+                    className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="nombre"
+                    type="text"
+                    required
+                    value={nombre}
+                    onChange={(e) => setNombre(e.target.value)}
+                    placeholder="Ej. María Quispe Mendoza"
+                    className="w-full rounded-xl border border-slate-300 py-2.5 pl-9 pr-3.5 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-200"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="telefono"
+                  className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
+                >
+                  Celular (Perú +51)
+                </label>
+                <input
+                  id="telefono"
+                  type="tel"
+                  required
+                  value={telefono}
+                  onChange={(e) => setTelefono(e.target.value)}
+                  placeholder="+51 987 654 321"
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-200"
+                />
+              </div>
+            </>
           )}
 
           <div>

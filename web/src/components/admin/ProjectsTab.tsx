@@ -77,6 +77,15 @@ export function ProjectsTab({
   const [descripcion, setDescripcion] = useState("");
   const [metaRecaudacion, setMetaRecaudacion] = useState("");
 
+  // Edición de proyecto existente
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editCategory, setEditCategory] = useState<ProjectCategory>("agua");
+  const [editDescription, setEditDescription] = useState("");
+  const [editMeta, setEditMeta] = useState("");
+  const [editProgress, setEditProgress] = useState("0");
+  const [editStatus, setEditStatus] = useState<ProjectStatus>("aprobado");
+
   // Nuevo hito / trámite
   const [milestoneProjectId, setMilestoneProjectId] = useState<string | null>(
     null
@@ -242,6 +251,53 @@ export function ProjectsTab({
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "No se pudo crear el proyecto."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function startEditProject(p: ProjectProgressRow) {
+    setEditingProjectId(p.project_id);
+    setEditTitle(p.titulo);
+    setEditCategory(p.categoria);
+    setEditDescription(p.descripcion ?? "");
+    setEditMeta(String(p.meta_recaudacion ?? 0));
+    setEditProgress(String(p.avance_porcentaje ?? 0));
+    setEditStatus(p.estado);
+    setErrorMsg(null);
+  }
+
+  async function handleSaveProjectEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!canManageProjects || !editingProjectId || !editTitle.trim()) return;
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+
+    const parsedMeta = Math.max(0, Number(editMeta) || 0);
+    const parsedProgress = Math.min(100, Math.max(0, Math.round(Number(editProgress) || 0)));
+
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      const { error } = await supabase
+        .from("projects")
+        .update({
+          titulo: editTitle.trim(),
+          categoria: editCategory,
+          descripcion: editDescription.trim() || null,
+          meta_recaudacion: parsedMeta,
+          avance_porcentaje: parsedProgress,
+          estado: editStatus,
+        })
+        .eq("id", editingProjectId)
+        .eq("group_id", groupId);
+      if (error) throw error;
+      setEditingProjectId(null);
+      await loadProjects();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "No se pudo actualizar el proyecto."
       );
     } finally {
       setSaving(false);
@@ -562,6 +618,17 @@ export function ProjectsTab({
 
                   {canManageProjects && (
                     <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          editingProjectId === p.project_id
+                            ? setEditingProjectId(null)
+                            : startEditProject(p)
+                        }
+                        className="rounded-lg border border-brand-200 bg-brand-50 px-2.5 py-1.5 text-xs font-semibold text-brand-800 hover:bg-brand-100"
+                      >
+                        {editingProjectId === p.project_id ? "Cerrar edición" : "Editar"}
+                      </button>
                       <select
                         aria-label="Cambiar estado del proyecto"
                         value={p.estado}
@@ -597,6 +664,110 @@ export function ProjectsTab({
                     </div>
                   )}
                 </div>
+
+                {editingProjectId === p.project_id && canManageProjects && (
+                  <form
+                    onSubmit={handleSaveProjectEdit}
+                    className="mt-4 grid gap-3 rounded-xl border border-amber-200 bg-amber-50/60 p-4 sm:grid-cols-2"
+                  >
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Nombre del proyecto
+                      </label>
+                      <input
+                        required
+                        value={editTitle}
+                        onChange={(e) => setEditTitle(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Categoría
+                      </label>
+                      <select
+                        value={editCategory}
+                        onChange={(e) => setEditCategory(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      >
+                        {activeCategoryOptions.map((c) => (
+                          <option key={c.slug} value={c.slug}>
+                            {c.nombre}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Estado
+                      </label>
+                      <select
+                        value={editStatus}
+                        onChange={(e) => setEditStatus(e.target.value as ProjectStatus)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      >
+                        {Object.entries(STATUS_LABELS).map(([k, label]) => (
+                          <option key={k} value={k}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Meta de recaudación (S/)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={editMeta}
+                        onChange={(e) => setEditMeta(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Avance de obra / trámite (%)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={editProgress}
+                        onChange={(e) => setEditProgress(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Descripción / Acuerdos
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={editDescription}
+                        onChange={(e) => setEditDescription(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2 sm:col-span-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingProjectId(null)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={saving}
+                        className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        {saving ? "Guardando..." : "Guardar cambios"}
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {/* Barras de avance físico y recaudación */}
                 <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -648,7 +819,7 @@ export function ProjectsTab({
                   <div className="flex items-center justify-between">
                     <p className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
                       <FileText className="h-3.5 w-3.5 text-slate-500" />
-                      Trámites y gestiones ({p.hitos_completados}/
+                      Trámites, gestiones y actividades ({p.hitos_completados}/
                       {p.hitos_totales})
                     </p>
                     {canManageProjects && (
@@ -663,7 +834,7 @@ export function ProjectsTab({
                         }
                         className="text-xs font-semibold text-brand-700 hover:underline"
                       >
-                        + Registrar trámite
+                        + Registrar trámite, gestión o actividad
                       </button>
                     )}
                   </div>
@@ -677,7 +848,7 @@ export function ProjectsTab({
                         required
                         value={milestoneTitle}
                         onChange={(e) => setMilestoneTitle(e.target.value)}
-                        placeholder="Trámite / Hito"
+                        placeholder="Trámite, gestión o actividad"
                         className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                       />
                       <input

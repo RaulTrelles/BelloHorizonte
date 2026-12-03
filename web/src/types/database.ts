@@ -3,6 +3,8 @@ export type MemberRole =
   | "presidente"
   | "tesorero"
   | "secretario"
+  | "fiscal"
+  | "vocal"
   | "suplente"
   | "miembro";
 export type MemberStatus = "pendiente" | "activo" | "suspendido" | "retirado";
@@ -39,6 +41,7 @@ export interface GroupRow {
 export interface ProfileRow {
   id: string;
   nombre: string;
+  dni?: string | null;
   telefono: string | null;
   direccion_lote: string | null;
   device_brand: string | null;
@@ -126,6 +129,11 @@ export type MeetingStatus =
   | "cancelada";
 
 export type AttendanceResponse = "asistire" | "no_asistire" | "pendiente";
+export type AttendanceRealStatus =
+  | "pendiente"
+  | "asistio"
+  | "falta_justificada"
+  | "falta_injustificada";
 
 export type RecordingStatus =
   | "grabando"
@@ -157,6 +165,7 @@ export interface MeetingRow {
   lugar: string | null;
   agenda: string | null;
   estado: MeetingStatus;
+  monto_multa_inasistencia?: number;
   created_by: string | null;
   created_at: string;
 }
@@ -164,9 +173,11 @@ export interface MeetingRow {
 export interface MeetingAttendanceRow {
   id: string;
   meeting_id: string;
-  user_id: string;
+  user_id: string | null;
+  roster_id?: string | null;
   respuesta: AttendanceResponse;
   asistio: boolean;
+  estado_asistencia?: AttendanceRealStatus;
   updated_at: string;
 }
 

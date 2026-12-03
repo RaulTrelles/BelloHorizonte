@@ -42,6 +42,8 @@ const ALLOWED_PORTAL_ROLES: MemberRole[] = [
   "presidente",
   "tesorero",
   "secretario",
+  "fiscal",
+  "vocal",
   "suplente",
   "miembro",
 ];
@@ -331,7 +333,9 @@ export function AdminDashboard() {
               label:
                 membership.rol === "admin" ||
                 membership.rol === "presidente" ||
-                membership.rol === "tesorero"
+                membership.rol === "tesorero" ||
+                membership.rol === "fiscal" ||
+                membership.rol === "vocal"
                   ? "Vecinos y Padrón"
                   : "Directorio Vecinos",
               Icon: Users,

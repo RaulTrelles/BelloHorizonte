@@ -691,23 +691,25 @@ export function TreasuryTab({
                           {resolvePersonName(c.user_id, c.roster_id)}
                         </td>
                         <td className="py-2 text-slate-600">{c.descripcion}</td>
-                        <td className="py-2">S/ {Number(c.monto_total).toFixed(2)}</td>
-                        <td className="py-2 text-emerald-700">
+                        <td className="whitespace-nowrap py-2 pr-3">
+                          S/ {Number(c.monto_total).toFixed(2)}
+                        </td>
+                        <td className="whitespace-nowrap py-2 pr-3 text-emerald-700">
                           S/ {Number(c.monto_pagado).toFixed(2)}
                         </td>
-                        <td className="py-2">
+                        <td className="whitespace-nowrap py-2 pr-3">
                           <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold capitalize">
                             {c.estado}
                           </span>
                         </td>
                         {canCollectPayments && (
-                          <td className="py-2 text-right">
+                          <td className="whitespace-nowrap py-2 text-right">
                             {c.estado !== "pagado" &&
                               c.estado !== "exonerado" && (
                                 <button
                                   type="button"
                                   onClick={() => handleRegisterPayment(c)}
-                                  className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                                  className="whitespace-nowrap rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
                                 >
                                   Registrar pago
                                 </button>
