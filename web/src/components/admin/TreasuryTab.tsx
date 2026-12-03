@@ -651,7 +651,7 @@ export function TreasuryTab({
                     <option value="cuota_extraordinaria">
                       Cuota extraordinaria
                     </option>
-                    <option value="cuota_proyecto">Cuota de proyecto</option>
+                    <option value="cuota_proyecto">Cuota por concepto</option>
                   </select>
                   <input
                     required
@@ -676,10 +676,10 @@ export function TreasuryTab({
                     onChange={(e) => setFeeProjectId(e.target.value)}
                     className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
                   >
-                    <option value="">Sin proyecto vinculado</option>
+                    <option value="">Sin concepto vinculado</option>
                     {projects.map((pr) => (
                       <option key={pr.project_id} value={pr.project_id}>
-                        Proyecto: {pr.titulo}
+                        Concepto: {pr.titulo}
                       </option>
                     ))}
                   </select>

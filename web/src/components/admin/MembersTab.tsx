@@ -859,6 +859,184 @@ export function MembersTab({
           {infoMsg}
         </div>
       )}
+
+      {/* Períodos de Junta Directiva por rango de fechas (Multa Dirigente S/ 50 vs Vecino S/ 30) */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              Junta Directiva por Períodos ({boardTerms.length})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Define los cargos elegidos por rango de fechas (ej. 3 años). Durante
+              su período vigente, la falta injustificada genera multa de{" "}
+              <strong className="text-slate-800">Dirigente</strong>; fuera
+              de ese período o para el resto, aplica tarifa de{" "}
+              <strong className="text-slate-800">Vecino</strong> según el
+              tarifario vigente.
+            </p>
+          </div>
+        </div>
+
+        {canApproveOrRemove && (
+          <form
+            onSubmit={handleAddBoardTerm}
+            className="mt-4 grid gap-3 rounded-xl border border-brand-100 bg-brand-50/40 p-3.5 sm:grid-cols-12"
+          >
+            <div className="sm:col-span-4">
+              <label className="block text-[11px] font-bold uppercase text-slate-600">
+                Vecino / Dirigente
+              </label>
+              <select
+                required
+                value={termSubjectKey}
+                onChange={(e) => setTermSubjectKey(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+              >
+                <option value="">Selecciona vecino...</option>
+                {members
+                  .filter((m) => m.membership.estado === "activo")
+                  .map((m) => (
+                    <option
+                      key={`user:${m.membership.user_id}`}
+                      value={`user:${m.membership.user_id}`}
+                    >
+                      {m.nombre} (App)
+                    </option>
+                  ))}
+                {roster
+                  .filter((r) => r.estado === "activo" && !r.linked_user_id)
+                  .map((r) => (
+                    <option key={`roster:${r.id}`} value={`roster:${r.id}`}>
+                      {r.apellidos_nombres} (Padrón)
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-bold uppercase text-slate-600">
+                Cargo
+              </label>
+              <select
+                value={termCargo}
+                onChange={(e) => setTermCargo(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+              >
+                {BOARD_CARGO_OPTIONS.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-bold uppercase text-slate-600">
+                Inicio
+              </label>
+              <input
+                type="date"
+                required
+                value={termStart}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setTermStart(next);
+                  if (next) setTermEnd(addYearsIso(next, 3));
+                }}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-bold uppercase text-slate-600">
+                Fin (3 años)
+              </label>
+              <input
+                type="date"
+                required
+                value={termEnd}
+                onChange={(e) => setTermEnd(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
+              />
+            </div>
+
+            <div className="flex items-end sm:col-span-2">
+              <button
+                type="submit"
+                disabled={savingTerm}
+                className="w-full rounded-lg bg-brand-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-brand-800 disabled:opacity-50"
+              >
+                {savingTerm ? "Guardando..." : "Asignar período"}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {boardTerms.length === 0 ? (
+          <p className="mt-3 text-xs text-slate-500">
+            Aún no hay períodos directivos registrados. Asigna a la Presidenta y
+            miembros de la directiva con su rango de 3 años para aplicar la multa
+            de dirigente automáticamente en las reuniones dentro de ese período.
+          </p>
+        ) : (
+          <div className="mt-4 divide-y divide-slate-100">
+            {boardTerms.map((term) => {
+              const today = todayIsoPeru();
+              const isCurrent =
+                term.activo && today >= term.fecha_inicio && today <= term.fecha_fin;
+              const isFuture = term.activo && today < term.fecha_inicio;
+              return (
+                <div
+                  key={term.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-slate-900">
+                      {resolveTermPersonName(term)}
+                    </span>
+                    <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-[11px] font-bold text-brand-900">
+                      {term.cargo}
+                    </span>
+                    <span className="text-slate-600">
+                      {formatDateOnlyPE(term.fecha_inicio)} —{" "}
+                      {formatDateOnlyPE(term.fecha_fin)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        isCurrent
+                          ? "bg-amber-100 text-amber-900"
+                          : isFuture
+                          ? "bg-blue-100 text-blue-800"
+                          : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {isCurrent
+                        ? "Vigente · Dirigente"
+                        : isFuture
+                        ? "Próximo período"
+                        : "Finalizado"}
+                    </span>
+                    {canApproveOrRemove && (
+                      <button
+                        type="button"
+                        disabled={deletingTermId === term.id}
+                        onClick={() => handleDeleteBoardTerm(term.id)}
+                        className="rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                      >
+                        {deletingTermId === term.id ? "..." : "Eliminar"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Tarjeta de Código de Invitación (solo admin activo) */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -1383,182 +1561,6 @@ export function MembersTab({
                         className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                       >
                         Editar
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Períodos de Junta Directiva por rango de fechas (Multa Dirigente S/ 50 vs Vecino S/ 30) */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">
-              Junta Directiva por Períodos ({boardTerms.length})
-            </h3>
-            <p className="text-xs text-slate-500">
-              Define los cargos elegidos por rango de fechas (ej. 3 años). Durante
-              su período vigente, la falta injustificada genera multa de{" "}
-              <strong className="text-slate-800">Dirigente (S/ 50)</strong>; fuera
-              de ese período o para el resto, aplica{" "}
-              <strong className="text-slate-800">Vecino (S/ 30)</strong>.
-            </p>
-          </div>
-        </div>
-
-        {canApproveOrRemove && (
-          <form
-            onSubmit={handleAddBoardTerm}
-            className="mt-4 grid gap-3 rounded-xl border border-brand-100 bg-brand-50/40 p-3.5 sm:grid-cols-12"
-          >
-            <div className="sm:col-span-4">
-              <label className="block text-[11px] font-bold uppercase text-slate-600">
-                Vecino / Dirigente
-              </label>
-              <select
-                required
-                value={termSubjectKey}
-                onChange={(e) => setTermSubjectKey(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-              >
-                <option value="">Selecciona vecino...</option>
-                {members
-                  .filter((m) => m.membership.estado === "activo")
-                  .map((m) => (
-                    <option
-                      key={`user:${m.membership.user_id}`}
-                      value={`user:${m.membership.user_id}`}
-                    >
-                      {m.nombre} (App)
-                    </option>
-                  ))}
-                {roster
-                  .filter((r) => r.estado === "activo" && !r.linked_user_id)
-                  .map((r) => (
-                    <option key={`roster:${r.id}`} value={`roster:${r.id}`}>
-                      {r.apellidos_nombres} (Padrón)
-                    </option>
-                  ))}
-              </select>
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block text-[11px] font-bold uppercase text-slate-600">
-                Cargo
-              </label>
-              <select
-                value={termCargo}
-                onChange={(e) => setTermCargo(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-              >
-                {BOARD_CARGO_OPTIONS.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block text-[11px] font-bold uppercase text-slate-600">
-                Inicio
-              </label>
-              <input
-                type="date"
-                required
-                value={termStart}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setTermStart(next);
-                  if (next) setTermEnd(addYearsIso(next, 3));
-                }}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block text-[11px] font-bold uppercase text-slate-600">
-                Fin (3 años)
-              </label>
-              <input
-                type="date"
-                required
-                value={termEnd}
-                onChange={(e) => setTermEnd(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
-              />
-            </div>
-
-            <div className="flex items-end sm:col-span-2">
-              <button
-                type="submit"
-                disabled={savingTerm}
-                className="w-full rounded-lg bg-brand-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-brand-800 disabled:opacity-50"
-              >
-                {savingTerm ? "Guardando..." : "Asignar período"}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {boardTerms.length === 0 ? (
-          <p className="mt-3 text-xs text-slate-500">
-            Aún no hay períodos directivos registrados. Asigna a la Presidenta y
-            miembros de la directiva con su rango de 3 años para aplicar la multa
-            de S/ 50 automáticamente en las reuniones dentro de ese período.
-          </p>
-        ) : (
-          <div className="mt-4 divide-y divide-slate-100">
-            {boardTerms.map((term) => {
-              const today = todayIsoPeru();
-              const isCurrent =
-                term.activo && today >= term.fecha_inicio && today <= term.fecha_fin;
-              const isFuture = term.activo && today < term.fecha_inicio;
-              return (
-                <div
-                  key={term.id}
-                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-slate-900">
-                      {resolveTermPersonName(term)}
-                    </span>
-                    <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-[11px] font-bold text-brand-900">
-                      {term.cargo}
-                    </span>
-                    <span className="text-slate-600">
-                      {formatDateOnlyPE(term.fecha_inicio)} —{" "}
-                      {formatDateOnlyPE(term.fecha_fin)}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                        isCurrent
-                          ? "bg-amber-100 text-amber-900"
-                          : isFuture
-                          ? "bg-blue-100 text-blue-800"
-                          : "bg-slate-100 text-slate-600"
-                      }`}
-                    >
-                      {isCurrent
-                        ? "Vigente · Multa S/ 50"
-                        : isFuture
-                        ? "Próximo período"
-                        : "Finalizado"}
-                    </span>
-                    {canApproveOrRemove && (
-                      <button
-                        type="button"
-                        disabled={deletingTermId === term.id}
-                        onClick={() => handleDeleteBoardTerm(term.id)}
-                        className="rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
-                      >
-                        {deletingTermId === term.id ? "..." : "Eliminar"}
                       </button>
                     )}
                   </div>

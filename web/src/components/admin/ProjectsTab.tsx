@@ -139,7 +139,7 @@ export function ProjectsTab({
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : "No se pudieron cargar los proyectos."
+          : "No se pudieron cargar los conceptos."
       );
     } finally {
       setLoading(false);
@@ -250,7 +250,7 @@ export function ProjectsTab({
       await loadProjects();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "No se pudo crear el proyecto."
+        err instanceof Error ? err.message : "No se pudo crear el concepto."
       );
     } finally {
       setSaving(false);
@@ -297,7 +297,7 @@ export function ProjectsTab({
       await loadProjects();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "No se pudo actualizar el proyecto."
+        err instanceof Error ? err.message : "No se pudo actualizar el concepto."
       );
     } finally {
       setSaving(false);
@@ -403,10 +403,10 @@ export function ProjectsTab({
         <div>
           <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
             <FolderKanban className="h-5 w-5 text-brand-700" />
-            Proyectos y Avance de la Asociación
+            Conceptos y Avance de la Asociación
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            Agua, luz, pistas, trámites y avance de recaudación por proyecto
+            Agua, luz, pistas, trámites y avance de recaudación por concepto
             (actualizado por Tesorería).
           </p>
         </div>
@@ -437,7 +437,7 @@ export function ProjectsTab({
               className="inline-flex items-center gap-1.5 rounded-xl bg-brand-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-900"
             >
               <Plus className="h-4 w-4" />
-              Nuevo proyecto
+              Nuevo concepto
             </button>
           )}
         </div>
@@ -454,7 +454,7 @@ export function ProjectsTab({
         <div className="space-y-3 rounded-2xl border border-brand-200 bg-white p-5 shadow-sm">
           <div>
             <h3 className="text-sm font-bold text-slate-900">
-              Gestionar Categorías de Proyectos (Solo Administrador)
+              Gestionar Categorías de Conceptos (Solo Administrador)
             </h3>
             <p className="text-xs text-slate-500">
               Agrega nuevas categorías (ej. Parques y jardines, Desagüe, Cámaras,
@@ -506,7 +506,7 @@ export function ProjectsTab({
         >
           <div className="sm:col-span-2">
             <label className="block text-xs font-semibold text-slate-700">
-              Nombre del proyecto
+              Nombre del concepto
             </label>
             <input
               required
@@ -572,7 +572,7 @@ export function ProjectsTab({
               className="inline-flex items-center gap-1.5 rounded-xl bg-brand-800 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-900 disabled:opacity-50"
             >
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Guardar proyecto
+              Guardar concepto
             </button>
           </div>
         </form>
@@ -581,11 +581,11 @@ export function ProjectsTab({
       {loading ? (
         <div className="flex items-center justify-center py-12 text-sm text-slate-500">
           <Loader2 className="mr-2 h-5 w-5 animate-spin text-brand-700" />
-          Cargando proyectos…
+          Cargando conceptos…
         </div>
       ) : projects.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
-          Aún no hay proyectos registrados (agua, luz, pistas o trámites).
+          Aún no hay conceptos registrados (agua, luz, pistas o trámites).
         </div>
       ) : (
         <div className="grid gap-5">
@@ -630,7 +630,7 @@ export function ProjectsTab({
                         {editingProjectId === p.project_id ? "Cerrar edición" : "Editar"}
                       </button>
                       <select
-                        aria-label="Cambiar estado del proyecto"
+                        aria-label="Cambiar estado del concepto"
                         value={p.estado}
                         onChange={(e) =>
                           handleUpdateProgress(
@@ -672,7 +672,7 @@ export function ProjectsTab({
                   >
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-semibold text-slate-700">
-                        Nombre del proyecto
+                        Nombre del concepto
                       </label>
                       <input
                         required
@@ -788,7 +788,7 @@ export function ProjectsTab({
                     <div className="flex items-center justify-between text-xs font-semibold text-emerald-900">
                       <span className="inline-flex items-center gap-1">
                         <Coins className="h-3.5 w-3.5" />
-                        Recaudación del proyecto
+                        Recaudación del concepto
                       </span>
                       <span>
                         S/ {Number(p.total_recaudado).toFixed(2)} / S/{" "}

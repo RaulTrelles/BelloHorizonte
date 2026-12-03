@@ -10,6 +10,7 @@ import {
   CalendarDays,
   FolderKanban,
   Wallet,
+  BarChart3,
   LogOut,
   ShieldAlert,
   Loader2,
@@ -28,12 +29,14 @@ import { AnnouncementsTab } from "@/components/admin/AnnouncementsTab";
 import { MeetingsTab } from "@/components/admin/MeetingsTab";
 import { ProjectsTab } from "@/components/admin/ProjectsTab";
 import { TreasuryTab } from "@/components/admin/TreasuryTab";
+import { IncomeSummaryTab } from "@/components/admin/IncomeSummaryTab";
 
 type AdminTab =
   | "miembros"
   | "alertas"
   | "proyectos"
   | "tesoreria"
+  | "ingresos"
   | "comunicados"
   | "reuniones";
 
@@ -340,7 +343,7 @@ export function AdminDashboard() {
                   : "Directorio Vecinos",
               Icon: Users,
             },
-            { id: "proyectos", label: "Proyectos y Avance", Icon: FolderKanban },
+            { id: "proyectos", label: "Conceptos y Avance", Icon: FolderKanban },
             {
               id: "tesoreria",
               label:
@@ -351,6 +354,17 @@ export function AdminDashboard() {
                   : "Mi Estado de Cuenta",
               Icon: Wallet,
             },
+            ...(membership.rol === "admin" ||
+            membership.rol === "presidente" ||
+            membership.rol === "tesorero"
+              ? [
+                  {
+                    id: "ingresos" as const,
+                    label: "Resumen de Ingresos",
+                    Icon: BarChart3,
+                  },
+                ]
+              : []),
             {
               id: "reuniones",
               label: "Reuniones y Actas",
@@ -410,6 +424,13 @@ export function AdminDashboard() {
           <TreasuryTab
             groupId={group.id}
             currentUserId={userId}
+            currentRole={membership.rol}
+          />
+        )}
+
+        {activeTab === "ingresos" && (
+          <IncomeSummaryTab
+            groupId={group.id}
             currentRole={membership.rol}
           />
         )}

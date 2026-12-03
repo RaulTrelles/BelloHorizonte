@@ -174,7 +174,7 @@ export function CommunityScreen({
               subTab === 'projects' && styles.pillTextActive,
             ]}
           >
-            Proyectos ({projects.length})
+            Conceptos ({projects.length})
           </Text>
         </Pressable>
         <Pressable
@@ -246,7 +246,7 @@ export function CommunityScreen({
           {projects.length === 0 ? (
             <View style={styles.card}>
               <Text style={styles.sectionSub}>
-                Aún no hay proyectos registrados (agua, luz, pistas o trámites).
+                Aún no hay conceptos registrados (agua, luz, pistas o trámites).
               </Text>
             </View>
           ) : (
