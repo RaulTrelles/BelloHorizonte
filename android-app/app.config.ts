@@ -21,7 +21,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     name: 'Bello Horizonte',
     slug: 'bello-horizonte-alarma',
     scheme: 'pe.bellohorizonte.alarma',
-    version: '1.0.1',
+    version: '1.0.2',
     icon: './assets/icon.png',
     splash: {
       image: './assets/images/bello-horizonte-banner.png',
@@ -33,7 +33,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     newArchEnabled: false,
     android: {
       package: 'pe.bellohorizonte.alarma',
-      versionCode: 5,
+      versionCode: 6,
       adaptiveIcon: {
         foregroundImage: './assets/adaptive-icon.png',
         backgroundColor: '#0A6EE1',
