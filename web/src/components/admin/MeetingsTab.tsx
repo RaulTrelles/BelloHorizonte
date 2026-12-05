@@ -384,6 +384,7 @@ export function MeetingsTab({
   const [minutePlazoObs, setMinutePlazoObs] = useState("");
   const [savingMinute, setSavingMinute] = useState(false);
   const [generatingAI, setGeneratingAI] = useState(false);
+  const [retryingAudio, setRetryingAudio] = useState(false);
   const [purgingAudio, setPurgingAudio] = useState(false);
   const [updatingMeetingStatus, setUpdatingMeetingStatus] = useState(false);
   const [togglingAttendanceId, setTogglingAttendanceId] = useState<
@@ -908,6 +909,61 @@ export function MeetingsTab({
       row.roster_id ?? null,
       row.asistio ? "pendiente" : "asistio"
     );
+  }
+
+  async function handleRetryFailedTranscriptions() {
+    if (!selectedMeeting) return;
+    const pending = recordings.filter(
+      (r) =>
+        r.estado === "error" ||
+        r.estado === "transcribiendo" ||
+        r.estado === "subido"
+    );
+    if (pending.length === 0) return;
+
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+
+    setRetryingAudio(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    let okCount = 0;
+    let failCount = 0;
+    try {
+      for (const rec of pending) {
+        const { data, error } = await supabase.functions.invoke(
+          "transcribe-meeting-chunk",
+          {
+            body: { recordingId: rec.id },
+          }
+        );
+        if (error || (data && data.ok === false)) {
+          failCount += 1;
+        } else {
+          okCount += 1;
+        }
+      }
+      await loadMeetingDetail(selectedMeeting.id);
+      if (okCount > 0) {
+        setSuccessMsg(
+          `Reintento finalizado: ${okCount} bloque(s) transcritos${
+            failCount > 0 ? `, ${failCount} con error` : ""
+          }. Ya puedes generar el borrador de acta con IA.`
+        );
+      } else {
+        setErrorMsg(
+          `No se pudo transcribir ningún bloque (${failCount} errores). Verifica que el servicio STT esté disponible.`
+        );
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "No se pudo reintentar la transcripción."
+      );
+    } finally {
+      setRetryingAudio(false);
+    }
   }
 
   async function handleGenerateMinuteAI() {
@@ -2148,10 +2204,40 @@ export function MeetingsTab({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {recordings.some(
+                        (r) =>
+                          r.estado === "error" ||
+                          r.estado === "transcribiendo" ||
+                          r.estado === "subido"
+                      ) && (
+                        <button
+                          type="button"
+                          onClick={handleRetryFailedTranscriptions}
+                          disabled={retryingAudio || generatingAI || purgingAudio}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${
+                              retryingAudio ? "animate-spin" : ""
+                            }`}
+                          />
+                          {retryingAudio
+                            ? "Reintentando..."
+                            : `Reintentar transcripción (${
+                                recordings.filter(
+                                  (r) =>
+                                    r.estado === "error" ||
+                                    r.estado === "transcribiendo" ||
+                                    r.estado === "subido"
+                                ).length
+                              })`}
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={handleGenerateMinuteAI}
-                        disabled={generatingAI || purgingAudio}
+                        disabled={generatingAI || purgingAudio || retryingAudio}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-brand-800 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-brand-900 disabled:opacity-50"
                       >
                         {generatingAI ? (

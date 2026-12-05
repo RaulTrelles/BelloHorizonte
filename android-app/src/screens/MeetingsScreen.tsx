@@ -23,6 +23,7 @@ import {
   getPublicMinutePdfUrl,
   isMinuteFullyApproved,
   purgeMeetingAudio,
+  retryMeetingRecordingTranscription,
   setMyMeetingAttendance,
   signMinute,
   updateMeetingStatus,
@@ -319,6 +320,44 @@ export function MeetingsScreen({
     );
   };
 
+  const handleRetryTranscriptions = async (): Promise<void> => {
+    if (!details) return;
+    const pending = details.recordings.filter(
+      (r) =>
+        r.estado === 'error' ||
+        r.estado === 'transcribiendo' ||
+        r.estado === 'subido'
+    );
+    if (pending.length === 0) return;
+
+    setBusyAction(true);
+    let okCount = 0;
+    let failCount = 0;
+    try {
+      for (const rec of pending) {
+        const res = await retryMeetingRecordingTranscription(rec.id);
+        if (res.ok) okCount += 1;
+        else failCount += 1;
+      }
+      await loadDetails(details.meeting.id);
+      Alert.alert(
+        'Reintento finalizado',
+        okCount > 0
+          ? `Se transcribieron ${okCount} bloque(s)${
+              failCount > 0 ? ` (${failCount} con error)` : ''
+            }. Ahora puedes pulsar "Regenerar borrador de acta".`
+          : `No se pudo transcribir ningún bloque (${failCount} errores). Verifica que el servidor STT esté en línea.`
+      );
+    } catch (err) {
+      Alert.alert(
+        'Error',
+        err instanceof Error ? err.message : 'No se pudo reintentar la transcripción.'
+      );
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
   const handleConfirmMinuteByRole = async (
     asRole: 'presidente' | 'secretario'
   ): Promise<void> => {
@@ -525,6 +564,31 @@ export function MeetingsScreen({
                   </View>
                 )}
                 <View style={styles.stackGap}>
+                  {details.recordings.some(
+                    (r) =>
+                      r.estado === 'error' ||
+                      r.estado === 'transcribiendo' ||
+                      r.estado === 'subido'
+                  ) && (
+                    <Pressable
+                      style={[styles.secondaryBtn, busyAction && styles.disabled]}
+                      disabled={busyAction}
+                      onPress={handleRetryTranscriptions}
+                    >
+                      <Text style={styles.secondaryBtnText}>
+                        Reintentar transcripción (
+                        {
+                          details.recordings.filter(
+                            (r) =>
+                              r.estado === 'error' ||
+                              r.estado === 'transcribiendo' ||
+                              r.estado === 'subido'
+                          ).length
+                        }
+                        )
+                      </Text>
+                    </Pressable>
+                  )}
                   <Pressable
                     style={[styles.primaryBtn, busyAction && styles.disabled]}
                     disabled={busyAction}

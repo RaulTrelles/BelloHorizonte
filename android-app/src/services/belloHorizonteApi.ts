@@ -1146,6 +1146,28 @@ export async function uploadMeetingAudioChunk(params: {
   return { recording, transcribed: true };
 }
 
+export async function retryMeetingRecordingTranscription(
+  recordingId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.functions.invoke('transcribe-meeting-chunk', {
+    body: { recordingId },
+  });
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  if (data && typeof data === 'object' && 'ok' in data && data.ok === false) {
+    return {
+      ok: false,
+      error:
+        typeof (data as { error?: unknown }).error === 'string'
+          ? (data as { error: string }).error
+          : 'Error al transcribir bloque.',
+    };
+  }
+  return { ok: true };
+}
+
 export async function generateMeetingMinute(
   meetingId: string
 ): Promise<{ minute?: MinuteRecord; raw?: unknown }> {

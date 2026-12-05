@@ -480,7 +480,14 @@ interface TabItemProps {
 function TabItem({ label, active, onPress }: TabItemProps): React.JSX.Element {
   return (
     <Pressable style={[styles.tabItem, active && styles.tabItemActive]} onPress={onPress}>
-      <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{label}</Text>
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.75}
+        style={[styles.tabLabel, active && styles.tabLabelActive]}
+      >
+        {label}
+      </Text>
     </Pressable>
   );
 }

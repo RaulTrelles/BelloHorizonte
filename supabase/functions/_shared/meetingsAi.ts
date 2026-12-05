@@ -8,7 +8,7 @@
  */
 
 export const DEFAULT_STT_MODEL = 'Systran/faster-whisper-small';
-export const DEFAULT_STT_TIMEOUT_MS = 145_000;
+export const DEFAULT_STT_TIMEOUT_MS = 45_000;
 export const DEFAULT_DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions';
 export const DEFAULT_DEEPSEEK_MODEL = 'deepseek-chat';
 export const DEFAULT_DEEPSEEK_TIMEOUT_MS = 90_000;
@@ -135,8 +135,23 @@ export function isValidMeetingStoragePath(
   );
 }
 
+/**
+ * Colapsa bucles de alucinación típicos de Whisper ("No, no, no, no…",
+ * "¿Qué pasa? ¿Qué pasa?…") dejando una sola ocurrencia de cada frase repetida.
+ */
+export function collapseRepetitionLoops(raw: string): string {
+  let text = raw;
+  // Frases de 1 a 8 palabras repetidas 3+ veces consecutivas
+  for (let n = 8; n >= 1; n--) {
+    const phrase = `((?:[^\\s]+\\s+){${n - 1}}[^\\s]+?)`;
+    const re = new RegExp(`${phrase}(?:[\\s,.;¿?¡!]+\\1){2,}`, 'giu');
+    text = text.replace(re, '$1');
+  }
+  return text.replace(/\s{2,}/g, ' ').trim();
+}
+
 function normalizeTranscriptText(raw: string): string {
-  return raw
+  return collapseRepetitionLoops(raw)
     .replace(/\r\n/g, '\n')
     .replace(/[ \t]+/g, ' ')
     .replace(/ *\n */g, '\n')
@@ -183,6 +198,7 @@ export async function transcribeAudioChunk(params: TranscribeAudioChunkParams): 
   formData.append('file', audioBlob, resolvedFileName);
   formData.append('model', resolvedModel);
   formData.append('language', 'es');
+  formData.append('temperature', '0');
 
   const headers: Record<string, string> = {};
   if (sttApiKey && sttApiKey.trim().length > 0) {
