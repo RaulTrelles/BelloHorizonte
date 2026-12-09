@@ -13,6 +13,7 @@ Este directorio contiene las Edge Functions en **Deno / TypeScript** para:
 - `_shared/minutePdf.ts`: Helper puro para generación de PDF oficial A4 (`buildOfficialMinutePdfBytes` con `pdf-lib`) y difusión por WhatsApp (`buildMinuteWhatsAppSharePayload`).
 - `dispatch-panic-alert/index.ts`: Disparada en `INSERT` de `public.alerts` (`estado = 'activa'`). Envía `PANIC_ALARM` a todos los miembros activos del grupo **excluyendo al emisor**.
 - `stop-panic-alert/index.ts`: Disparada en `UPDATE` de `public.alerts` cuando `estado` cambia de `'activa'` a `'resuelta'` o `'falsa_alarma'`. Envía `STOP_ALARM` a todos los miembros activos del grupo.
+- `admin-set-app-user-password/index.ts`: Permite a un `admin` o `presidente` activo establecer directamente la contraseña de un usuario activo del mismo grupo. Valida la sesión y la membresía en el servidor; no envía correo ni notificación.
 - `transcribe-meeting-chunk/index.ts`: Autenticada por JWT (solo `admin`, `presidente` o `secretario` activo). Descarga un bloque de audio desde el bucket privado `meeting-recordings`, lo transcribe con Faster-Whisper y hace upsert en `public.transcripts`.
 - `generate-meeting-minute/index.ts`: Autenticada por JWT (solo `admin`, `presidente` o `secretario` activo). Soporta `action: 'generate'` (consolida transcripciones + asistentes, redacta borrador con DeepSeek-V3 o fallback determinístico, calcula `hash_sha256` y hace upsert en `public.minutes`), `action: 'purge_audio'` (elimina audios del bucket privado `meeting-recordings` y marca `recordings.estado = 'eliminado'` — Ley 29733) y `action: 'generate_pdf'` (exige doble confirmación Presidente + Secretario, genera el PDF oficial A4 con `pdf-lib`, lo sube al bucket público `meeting-minutes-pdf`, actualiza `minutes.pdf_path` y retorna `pdfUrl`, `whatsappText` y `whatsappShareUrl`).
 
@@ -61,6 +62,12 @@ Las funciones de reuniones y actas (`BH-070`) se invocan desde la App / Portal W
 ```bash
 supabase functions deploy transcribe-meeting-chunk
 supabase functions deploy generate-meeting-minute
+```
+
+La función para establecer directamente una contraseña también requiere una sesión JWT y valida el rol `admin` o `presidente` activo y la membresía activa del usuario destino. No requiere ni envía correo:
+
+```bash
+supabase functions deploy admin-set-app-user-password
 ```
 
 ---

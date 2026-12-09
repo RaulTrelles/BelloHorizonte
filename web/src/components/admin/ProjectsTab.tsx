@@ -10,8 +10,12 @@ import {
   CheckCircle2,
   Coins,
   FileText,
+  ChevronDown,
+  ChevronUp,
+  Search,
 } from "lucide-react";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
+import { ConceptPendingSummary } from "@/components/admin/ConceptPendingSummary";
 import type {
   MemberRole,
   ProjectCategory,
@@ -75,15 +79,18 @@ export function ProjectsTab({
   const [titulo, setTitulo] = useState("");
   const [categoria, setCategoria] = useState<ProjectCategory>("agua");
   const [descripcion, setDescripcion] = useState("");
+  const [metaDinamica, setMetaDinamica] = useState(true);
   const [metaRecaudacion, setMetaRecaudacion] = useState("");
+  const [costoServicio, setCostoServicio] = useState("");
 
   // Edición de proyecto existente
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editCategory, setEditCategory] = useState<ProjectCategory>("agua");
   const [editDescription, setEditDescription] = useState("");
+  const [editMetaDinamica, setEditMetaDinamica] = useState(false);
   const [editMeta, setEditMeta] = useState("");
-  const [editProgress, setEditProgress] = useState("0");
+  const [editCostoServicio, setEditCostoServicio] = useState("");
   const [editStatus, setEditStatus] = useState<ProjectStatus>("aprobado");
 
   // Nuevo hito / trámite
@@ -93,6 +100,14 @@ export function ProjectsTab({
   const [milestoneTitle, setMilestoneTitle] = useState("");
   const [milestoneEntity, setMilestoneEntity] = useState("");
   const [milestoneExp, setMilestoneExp] = useState("");
+
+  // Filtros y acordeón compacto para muchos conceptos
+  const [projectSearch, setProjectSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [expandedProjectId, setExpandedProjectId] = useState<string | null>(
+    null
+  );
 
   const loadProjects = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
@@ -232,20 +247,25 @@ export function ProjectsTab({
     setSaving(true);
     setErrorMsg(null);
     try {
-      const meta = Number(metaRecaudacion) || 0;
+      const meta = metaDinamica ? 0 : Number(metaRecaudacion) || 0;
+      const costo = Number(costoServicio) || 0;
       const { error } = await supabase.from("projects").insert({
         group_id: groupId,
         titulo: titulo.trim(),
         categoria,
         descripcion: descripcion.trim() || null,
         estado: "aprobado",
+        meta_dinamica: metaDinamica,
         meta_recaudacion: meta >= 0 ? meta : 0,
+        costo_servicio: costo >= 0 ? costo : 0,
         created_by: currentUserId,
       });
       if (error) throw error;
       setTitulo("");
       setDescripcion("");
+      setMetaDinamica(true);
       setMetaRecaudacion("");
+      setCostoServicio("");
       setShowForm(false);
       await loadProjects();
     } catch (err) {
@@ -262,8 +282,9 @@ export function ProjectsTab({
     setEditTitle(p.titulo);
     setEditCategory(p.categoria);
     setEditDescription(p.descripcion ?? "");
+    setEditMetaDinamica(Boolean(p.meta_dinamica));
     setEditMeta(String(p.meta_recaudacion ?? 0));
-    setEditProgress(String(p.avance_porcentaje ?? 0));
+    setEditCostoServicio(String(p.costo_servicio ?? 0));
     setEditStatus(p.estado);
     setErrorMsg(null);
   }
@@ -274,8 +295,8 @@ export function ProjectsTab({
     const supabase = getSupabaseBrowserClient();
     if (!supabase) return;
 
-    const parsedMeta = Math.max(0, Number(editMeta) || 0);
-    const parsedProgress = Math.min(100, Math.max(0, Math.round(Number(editProgress) || 0)));
+    const parsedMeta = editMetaDinamica ? 0 : Math.max(0, Number(editMeta) || 0);
+    const parsedCosto = Math.max(0, Number(editCostoServicio) || 0);
 
     setSaving(true);
     setErrorMsg(null);
@@ -286,8 +307,9 @@ export function ProjectsTab({
           titulo: editTitle.trim(),
           categoria: editCategory,
           descripcion: editDescription.trim() || null,
+          meta_dinamica: editMetaDinamica,
           meta_recaudacion: parsedMeta,
-          avance_porcentaje: parsedProgress,
+          costo_servicio: parsedCosto,
           estado: editStatus,
         })
         .eq("id", editingProjectId)
@@ -450,6 +472,9 @@ export function ProjectsTab({
         </div>
       )}
 
+      {/* Pendiente de cobrar por periodo (Año/Mes/Total) y concepto con doble clic */}
+      <ConceptPendingSummary groupId={groupId} />
+
       {showCatPanel && isAdmin && (
         <div className="space-y-3 rounded-2xl border border-brand-200 bg-white p-5 shadow-sm">
           <div>
@@ -534,15 +559,48 @@ export function ProjectsTab({
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700">
-              Meta de recaudación (S/)
+              Tipo de meta
+            </label>
+            <select
+              value={metaDinamica ? "dinamica" : "fija"}
+              onChange={(e) => setMetaDinamica(e.target.value === "dinamica")}
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="dinamica">
+                Dinámica según socios vigentes (cuotas mensuales)
+              </option>
+              <option value="fija">
+                Presupuesto fijo total (obra / trámite)
+              </option>
+            </select>
+          </div>
+          {!metaDinamica && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                Meta de recaudación total (S/)
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={metaRecaudacion}
+                onChange={(e) => setMetaRecaudacion(e.target.value)}
+                placeholder="Ej. 15000.00"
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          )}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">
+              Costo del servicio / cuota por vecino (S/)
             </label>
             <input
               type="number"
               min="0"
               step="0.01"
-              value={metaRecaudacion}
-              onChange={(e) => setMetaRecaudacion(e.target.value)}
-              placeholder="Ej. 15000.00"
+              value={costoServicio}
+              onChange={(e) => setCostoServicio(e.target.value)}
+              placeholder="Ej. 10.00"
               className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
@@ -578,8 +636,8 @@ export function ProjectsTab({
         </form>
       )}
 
-      {loading ? (
-        <div className="flex items-center justify-center py-12 text-sm text-slate-500">
+      {canManageProjects && (loading ? (
+        <div className="flex items-center justify-center py-10 text-sm text-slate-500">
           <Loader2 className="mr-2 h-5 w-5 animate-spin text-brand-700" />
           Cargando conceptos…
         </div>
@@ -587,347 +645,483 @@ export function ProjectsTab({
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
           Aún no hay conceptos registrados (agua, luz, pistas o trámites).
         </div>
-      ) : (
-        <div className="grid gap-5">
-          {projects.map((p) => {
-            const milestones = milestonesByProject[p.project_id] ?? [];
-            return (
-              <div
-                key={p.project_id}
-                className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-xs font-semibold text-brand-800">
-                        {getCategoryLabel(p.categoria)}
-                      </span>
-                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-                        {STATUS_LABELS[p.estado]}
-                      </span>
-                    </div>
-                    <h3 className="mt-2 text-base font-bold text-slate-900">
-                      {p.titulo}
-                    </h3>
-                    {p.descripcion && (
-                      <p className="mt-1 text-xs text-slate-600">
-                        {p.descripcion}
-                      </p>
-                    )}
-                  </div>
+      ) : (() => {
+        const needle = projectSearch.trim().toLowerCase();
+        const filteredProjects = projects.filter((p) => {
+          if (categoryFilter !== "all" && p.categoria !== categoryFilter) {
+            return false;
+          }
+          if (statusFilter !== "all" && p.estado !== statusFilter) {
+            return false;
+          }
+          if (needle) {
+            const hay = `${p.titulo} ${p.descripcion ?? ""} ${getCategoryLabel(p.categoria)}`.toLowerCase();
+            if (!hay.includes(needle)) return false;
+          }
+          return true;
+        });
 
-                  {canManageProjects && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          editingProjectId === p.project_id
-                            ? setEditingProjectId(null)
-                            : startEditProject(p)
-                        }
-                        className="rounded-lg border border-brand-200 bg-brand-50 px-2.5 py-1.5 text-xs font-semibold text-brand-800 hover:bg-brand-100"
-                      >
-                        {editingProjectId === p.project_id ? "Cerrar edición" : "Editar"}
-                      </button>
-                      <select
-                        aria-label="Cambiar estado del concepto"
-                        value={p.estado}
-                        onChange={(e) =>
-                          handleUpdateProgress(
-                            p.project_id,
-                            p.avance_porcentaje,
-                            e.target.value as ProjectStatus
-                          )
-                        }
-                        className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold"
-                      >
-                        {Object.entries(STATUS_LABELS).map(([k, label]) => (
-                          <option key={k} value={k}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = Math.min(100, p.avance_porcentaje + 10);
-                          handleUpdateProgress(
-                            p.project_id,
-                            next,
-                            next === 100 ? "concluido" : p.estado
-                          );
-                        }}
-                        className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                      >
-                        +10% avance
-                      </button>
-                    </div>
-                  )}
+        return (
+          <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+            {/* Título + botón + Nuevo concepto + barra de filtros compacta */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 pt-3.5 pb-2.5">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Creación de Conceptos
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Crea conceptos con costo por vecino. La deuda mensual se genera en Tesorería (Asignación de Cuotas).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold text-slate-500">
+                  Mostrando {filteredProjects.length} de {projects.length} conceptos
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowForm((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-xl bg-brand-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-900"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {showForm ? "Cerrar formulario" : "Nuevo concepto"}
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 px-4 py-2.5">
+              <div className="flex flex-1 flex-wrap items-center gap-2">
+                <div className="relative min-w-[200px] flex-1 max-w-xs">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    value={projectSearch}
+                    onChange={(e) => setProjectSearch(e.target.value)}
+                    placeholder="Buscar concepto…"
+                    className="w-full rounded-lg border border-slate-300 bg-slate-50 py-1.5 pl-8 pr-2.5 text-xs focus:border-brand-500 focus:bg-white focus:outline-none"
+                  />
                 </div>
+                <select
+                  aria-label="Filtrar por categoría"
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                >
+                  <option value="all">Todas las categorías</option>
+                  {activeCategoryOptions.map((c) => (
+                    <option key={c.slug} value={c.slug}>
+                      {c.nombre}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Filtrar por estado"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                >
+                  <option value="all">Todos los estados</option>
+                  {Object.entries(STATUS_LABELS).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
 
-                {editingProjectId === p.project_id && canManageProjects && (
-                  <form
-                    onSubmit={handleSaveProjectEdit}
-                    className="mt-4 grid gap-3 rounded-xl border border-amber-200 bg-amber-50/60 p-4 sm:grid-cols-2"
-                  >
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Nombre del concepto
-                      </label>
-                      <input
-                        required
-                        value={editTitle}
-                        onChange={(e) => setEditTitle(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Categoría
-                      </label>
-                      <select
-                        value={editCategory}
-                        onChange={(e) => setEditCategory(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                      >
-                        {activeCategoryOptions.map((c) => (
-                          <option key={c.slug} value={c.slug}>
-                            {c.nombre}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Estado
-                      </label>
-                      <select
-                        value={editStatus}
-                        onChange={(e) => setEditStatus(e.target.value as ProjectStatus)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                      >
-                        {Object.entries(STATUS_LABELS).map(([k, label]) => (
-                          <option key={k} value={k}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Meta de recaudación (S/)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={editMeta}
-                        onChange={(e) => setEditMeta(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Avance de obra / trámite (%)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        value={editProgress}
-                        onChange={(e) => setEditProgress(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Descripción / Acuerdos
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={editDescription}
-                        onChange={(e) => setEditDescription(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                      />
-                    </div>
-                    <div className="flex justify-end gap-2 sm:col-span-2">
-                      <button
-                        type="button"
-                        onClick={() => setEditingProjectId(null)}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={saving}
-                        className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                      >
-                        {saving ? "Guardando..." : "Guardar cambios"}
-                      </button>
-                    </div>
-                  </form>
-                )}
+            {filteredProjects.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                No hay conceptos que coincidan con el filtro aplicado.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {filteredProjects.map((p) => {
+                  const milestones = milestonesByProject[p.project_id] ?? [];
+                  const isExpanded =
+                    expandedProjectId === p.project_id ||
+                    editingProjectId === p.project_id ||
+                    milestoneProjectId === p.project_id;
 
-                {/* Barras de avance físico y recaudación */}
-                <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                  <div className="rounded-xl bg-slate-50 p-3.5">
-                    <div className="flex justify-between text-xs font-semibold text-slate-700">
-                      <span>Avance de obra / trámite</span>
-                      <span>{p.avance_porcentaje}%</span>
-                    </div>
-                    <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-200">
-                      <div
-                        className="h-full rounded-full bg-brand-700 transition-all"
-                        style={{ width: `${p.avance_porcentaje}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl bg-emerald-50/70 p-3.5">
-                    <div className="flex items-center justify-between text-xs font-semibold text-emerald-900">
-                      <span className="inline-flex items-center gap-1">
-                        <Coins className="h-3.5 w-3.5" />
-                        Recaudación del concepto
-                      </span>
-                      <span>
-                        S/ {Number(p.total_recaudado).toFixed(2)} / S/{" "}
-                        {Number(p.meta_recaudacion).toFixed(2)} (
-                        {p.porcentaje_recaudacion}%)
-                      </span>
-                    </div>
-                    <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-emerald-200">
-                      <div
-                        className="h-full rounded-full bg-emerald-600 transition-all"
-                        style={{ width: `${p.porcentaje_recaudacion}%` }}
-                      />
-                    </div>
-                    {canEditTreasury && (
-                      <button
-                        type="button"
-                        onClick={() => handleUpdateManualCollection(p)}
-                        className="mt-2 text-[11px] font-semibold text-emerald-800 underline hover:text-emerald-950"
-                      >
-                        Actualizar recaudación (Tesorería)
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Hitos y trámites */}
-                <div className="mt-4 border-t border-slate-100 pt-3">
-                  <div className="flex items-center justify-between">
-                    <p className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
-                      <FileText className="h-3.5 w-3.5 text-slate-500" />
-                      Trámites, gestiones y actividades ({p.hitos_completados}/
-                      {p.hitos_totales})
-                    </p>
-                    {canManageProjects && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setMilestoneProjectId(
-                            milestoneProjectId === p.project_id
-                              ? null
-                              : p.project_id
-                          )
-                        }
-                        className="text-xs font-semibold text-brand-700 hover:underline"
-                      >
-                        + Registrar trámite, gestión o actividad
-                      </button>
-                    )}
-                  </div>
-
-                  {milestoneProjectId === p.project_id && (
-                    <form
-                      onSubmit={handleAddMilestone}
-                      className="mt-3 grid gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-3"
-                    >
-                      <input
-                        required
-                        value={milestoneTitle}
-                        onChange={(e) => setMilestoneTitle(e.target.value)}
-                        placeholder="Trámite, gestión o actividad"
-                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                      />
-                      <input
-                        value={milestoneEntity}
-                        onChange={(e) => setMilestoneEntity(e.target.value)}
-                        placeholder="Entidad (ej. Sedapal, Municipalidad)"
-                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                      />
-                      <div className="flex gap-1.5">
-                        <input
-                          value={milestoneExp}
-                          onChange={(e) => setMilestoneExp(e.target.value)}
-                          placeholder="N° Expediente"
-                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                        />
-                        <button
-                          type="submit"
-                          disabled={saving}
-                          className="rounded-lg bg-brand-800 px-3 py-1.5 text-xs font-semibold text-white"
-                        >
-                          Guardar
-                        </button>
-                      </div>
-                    </form>
-                  )}
-
-                  {milestones.length > 0 && (
-                    <ul className="mt-2.5 space-y-1.5">
-                      {milestones.map((m) => (
-                        <li
-                          key={m.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2 text-xs"
-                        >
-                          <div>
-                            <span className="font-semibold text-slate-800">
-                              {m.titulo}
+                  return (
+                    <div key={p.project_id} className="transition hover:bg-slate-50/70">
+                      {/* Fila compacta */}
+                      <div className="grid grid-cols-1 items-center gap-3 px-4 py-2.5 lg:grid-cols-12">
+                        {/* Título + categoría + descripción */}
+                        <div className="min-w-0 lg:col-span-4">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
+                              {getCategoryLabel(p.categoria)}
                             </span>
-                            {m.entidad && (
-                              <span className="ml-2 text-slate-500">
-                                · {m.entidad}
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                              {STATUS_LABELS[p.estado]}
+                            </span>
+                            {Number(p.costo_servicio) > 0 && (
+                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-200">
+                                Costo: S/ {Number(p.costo_servicio).toFixed(2)}
                               </span>
                             )}
-                            {m.numero_expediente && (
-                              <span className="ml-2 font-mono text-[11px] text-slate-500">
-                                Exp. {m.numero_expediente}
+                            {p.meta_dinamica && (
+                              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">
+                                Meta dinámica
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                                m.estado === "completado"
-                                  ? "bg-emerald-100 text-emerald-800"
-                                  : "bg-amber-100 text-amber-800"
-                              }`}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedProjectId(isExpanded ? null : p.project_id)
+                            }
+                            className="mt-1 block w-full truncate text-left text-sm font-bold text-slate-900 hover:text-brand-700"
+                            title={p.titulo}
+                          >
+                            {p.titulo}
+                          </button>
+                          {p.descripcion && (
+                            <p
+                              className="truncate text-[11px] text-slate-500"
+                              title={p.descripcion}
                             >
-                              {m.estado}
+                              {p.descripcion}
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Avance físico compacto (recalculado automáticamente) */}
+                        <div className="lg:col-span-2">
+                          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
+                            <span>Avance auto.</span>
+                            <span>{p.avance_porcentaje}%</span>
+                          </div>
+                          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200">
+                            <div
+                              className="h-full rounded-full bg-brand-700 transition-all"
+                              style={{ width: `${p.avance_porcentaje}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Recaudación compacta */}
+                        <div className="lg:col-span-3">
+                          <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-900">
+                            <span className="inline-flex items-center gap-1">
+                              <Coins className="h-3 w-3" />
+                              Recaudación
                             </span>
-                            {canManageProjects && m.estado !== "completado" && (
+                            <span className="tabular-nums">
+                              S/ {Number(p.total_recaudado).toFixed(2)} /{" "}
+                              {Number(p.meta_recaudacion).toFixed(2)} ({p.porcentaje_recaudacion}%)
+                            </span>
+                          </div>
+                          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-emerald-100">
+                            <div
+                              className="h-full rounded-full bg-emerald-600 transition-all"
+                              style={{ width: `${p.porcentaje_recaudacion}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Acciones compactas + expandir */}
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 lg:col-span-3">
+                          <select
+                            aria-label="Cambiar estado del concepto"
+                            value={p.estado}
+                            onChange={(e) =>
+                              handleUpdateProgress(
+                                p.project_id,
+                                p.avance_porcentaje,
+                                e.target.value as ProjectStatus
+                              )
+                            }
+                            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
+                          >
+                            {Object.entries(STATUS_LABELS).map(([k, label]) => (
+                              <option key={k} value={k}>
+                                {label}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (editingProjectId === p.project_id) {
+                                setEditingProjectId(null);
+                              } else {
+                                setExpandedProjectId(p.project_id);
+                                startEditProject(p);
+                              }
+                            }}
+                            className="rounded-lg border border-brand-200 bg-brand-50 px-2 py-1 text-[11px] font-semibold text-brand-800 hover:bg-brand-100"
+                          >
+                            {editingProjectId === p.project_id ? "Cerrar" : "Editar"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedProjectId(isExpanded ? null : p.project_id)
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                            title="Ver trámites y acciones"
+                          >
+                            <span>
+                              {p.hitos_completados}/{p.hitos_totales}
+                            </span>
+                            {isExpanded ? (
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Panel expandible: Edición + Tesorería + Trámites */}
+                      {isExpanded && (
+                        <div className="border-t border-slate-100 bg-slate-50/60 px-4 py-3 space-y-3">
+                          {editingProjectId === p.project_id && (
+                            <form
+                              onSubmit={handleSaveProjectEdit}
+                              className="grid gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 sm:grid-cols-2"
+                            >
+                              <div className="sm:col-span-2">
+                                <label className="block text-xs font-semibold text-slate-700">
+                                  Nombre del concepto
+                                </label>
+                                <input
+                                  required
+                                  value={editTitle}
+                                  onChange={(e) => setEditTitle(e.target.value)}
+                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-slate-700">
+                                  Categoría
+                                </label>
+                                <select
+                                  value={editCategory}
+                                  onChange={(e) => setEditCategory(e.target.value)}
+                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                >
+                                  {activeCategoryOptions.map((c) => (
+                                    <option key={c.slug} value={c.slug}>
+                                      {c.nombre}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-slate-700">
+                                  Estado
+                                </label>
+                                <select
+                                  value={editStatus}
+                                  onChange={(e) =>
+                                    setEditStatus(e.target.value as ProjectStatus)
+                                  }
+                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                >
+                                  {Object.entries(STATUS_LABELS).map(([k, label]) => (
+                                    <option key={k} value={k}>
+                                      {label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-slate-700">
+                                  Tipo de meta
+                                </label>
+                                <select
+                                  value={editMetaDinamica ? "dinamica" : "fija"}
+                                  onChange={(e) =>
+                                    setEditMetaDinamica(e.target.value === "dinamica")
+                                  }
+                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                >
+                                  <option value="dinamica">
+                                    Dinámica según socios vigentes (cuotas mensuales)
+                                  </option>
+                                  <option value="fija">
+                                    Presupuesto fijo total (obra / trámite)
+                                  </option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-slate-700">
+                                  Costo del servicio / cuota (S/)
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={editCostoServicio}
+                                  onChange={(e) => setEditCostoServicio(e.target.value)}
+                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                />
+                              </div>
+                              {!editMetaDinamica && (
+                                <div className="sm:col-span-2">
+                                  <label className="block text-xs font-semibold text-slate-700">
+                                    Meta de recaudación total (S/)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={editMeta}
+                                    onChange={(e) => setEditMeta(e.target.value)}
+                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                  />
+                                </div>
+                              )}
+                              <div className="sm:col-span-2">
+                                <label className="block text-xs font-semibold text-slate-700">
+                                  Descripción / Acuerdos
+                                </label>
+                                <textarea
+                                  rows={2}
+                                  value={editDescription}
+                                  onChange={(e) => setEditDescription(e.target.value)}
+                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                />
+                              </div>
+                              <div className="flex justify-end gap-2 sm:col-span-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingProjectId(null)}
+                                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                                >
+                                  Cancelar
+                                </button>
+                                <button
+                                  type="submit"
+                                  disabled={saving}
+                                  className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                >
+                                  {saving ? "Guardando..." : "Guardar cambios"}
+                                </button>
+                              </div>
+                            </form>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                              <FileText className="h-3.5 w-3.5 text-slate-500" />
+                              Trámites, gestiones y actividades ({p.hitos_completados}/
+                              {p.hitos_totales})
+                            </p>
+                            <div className="flex flex-wrap items-center gap-3">
                               <button
                                 type="button"
-                                onClick={() => handleCompleteMilestone(m.id)}
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"
+                                onClick={() =>
+                                  setMilestoneProjectId(
+                                    milestoneProjectId === p.project_id
+                                      ? null
+                                      : p.project_id
+                                  )
+                                }
+                                className="text-xs font-semibold text-brand-700 hover:underline"
                               >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                Completar
+                                + Registrar trámite, gestión o actividad
                               </button>
-                            )}
+                            </div>
                           </div>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
+
+                          {milestoneProjectId === p.project_id && (
+                            <form
+                              onSubmit={handleAddMilestone}
+                              className="grid gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-3"
+                            >
+                              <input
+                                required
+                                value={milestoneTitle}
+                                onChange={(e) => setMilestoneTitle(e.target.value)}
+                                placeholder="Trámite, gestión o actividad"
+                                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                              />
+                              <input
+                                value={milestoneEntity}
+                                onChange={(e) => setMilestoneEntity(e.target.value)}
+                                placeholder="Entidad (ej. Sedapal, Municipalidad)"
+                                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                              />
+                              <div className="flex gap-1.5">
+                                <input
+                                  value={milestoneExp}
+                                  onChange={(e) => setMilestoneExp(e.target.value)}
+                                  placeholder="N° Expediente"
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={saving}
+                                  className="rounded-lg bg-brand-800 px-3 py-1.5 text-xs font-semibold text-white"
+                                >
+                                  Guardar
+                                </button>
+                              </div>
+                            </form>
+                          )}
+
+                          {milestones.length > 0 ? (
+                            <ul className="space-y-1.5">
+                              {milestones.map((m) => (
+                                <li
+                                  key={m.id}
+                                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                                >
+                                  <div>
+                                    <span className="font-semibold text-slate-800">
+                                      {m.titulo}
+                                    </span>
+                                    {m.entidad && (
+                                      <span className="ml-2 text-slate-500">
+                                        · {m.entidad}
+                                      </span>
+                                    )}
+                                    {m.numero_expediente && (
+                                      <span className="ml-2 font-mono text-[11px] text-slate-500">
+                                        Exp. {m.numero_expediente}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <span
+                                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                        m.estado === "completado"
+                                          ? "bg-emerald-100 text-emerald-800"
+                                          : "bg-amber-100 text-amber-800"
+                                      }`}
+                                    >
+                                      {m.estado}
+                                    </span>
+                                    {m.estado !== "completado" && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCompleteMilestone(m.id)}
+                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"
+                                      >
+                                        <CheckCircle2 className="h-3.5 w-3.5" />
+                                        Completar
+                                      </button>
+                                    )}
+                                  </div>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-[11px] text-slate-400">
+                              Sin trámites o actividades registradas en este concepto.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-            );
-          })}
-        </div>
-      )}
+            )}
+          </div>
+        );
+      })())}
     </div>
   );
 }

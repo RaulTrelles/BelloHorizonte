@@ -18,7 +18,9 @@ import {
   triggerPanicAlarm,
 } from '../services/alarmController';
 import {
+  acknowledgeAlert,
   buildPanicAlertWhatsAppText,
+  canApproveNewMembers,
   canManageMeetings,
   canUseAdminTestControls,
   closePanicAlert,
@@ -472,14 +474,40 @@ export function HomeScreen({
   };
 
   const isAdmin = canUseAdminTestControls(membership.rol);
+  const canBroadcastWhatsApp = canApproveNewMembers(membership.rol);
   const canRecordMeetings = canManageMeetings(membership.rol);
+
+  const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>([]);
+  const [ackingActive, setAckingActive] = useState<boolean>(false);
 
   const activeEnterados = activeAlert
     ? activeAlert.acks.filter((a) => a.tipo_ack === 'enterado')
     : [];
+  const hasAckedActive = Boolean(
+    activeAlert &&
+      (activeEnterados.some((a) => a.user_id === currentUserId) ||
+        dismissedAlertIds.includes(activeAlert.id))
+  );
+  const showActiveBanner = Boolean(
+    activeAlert && !dismissedAlertIds.includes(activeAlert.id)
+  );
   const canCloseActive =
     Boolean(activeAlert) &&
     (activeAlert?.user_id === currentUserId || isAdmin);
+
+  const handleAckActiveAlert = async (): Promise<void> => {
+    if (!activeAlert) return;
+    setAckingActive(true);
+    try {
+      await acknowledgeAlert(activeAlert.id, currentUserId, 'enterado').catch(() => {});
+      setDismissedAlertIds((prev) =>
+        prev.includes(activeAlert.id) ? prev : [...prev, activeAlert.id]
+      );
+      await refreshAlerts();
+    } finally {
+      setAckingActive(false);
+    }
+  };
 
   return (
     <ScrollView contentContainerStyle={styles.scrollContent}>
@@ -492,7 +520,7 @@ export function HomeScreen({
       )}
 
       {/* Alerta activa enviada en curso (conteo en vivo de "Estoy enterado") */}
-      {activeAlert && (
+      {showActiveBanner && activeAlert && (
         <View style={styles.liveAlertCard}>
           <Text style={styles.liveAlertBadge}>🚨 ALERTA ACTIVA EN TU CUADRA</Text>
           <Text style={styles.liveAlertTitle}>
@@ -514,6 +542,19 @@ export function HomeScreen({
           </View>
 
           <View style={styles.liveActions}>
+            <Pressable
+              style={styles.resolveBtn}
+              disabled={ackingActive || closingActive}
+              onPress={handleAckActiveAlert}
+            >
+              <Text style={styles.resolveBtnText}>
+                {ackingActive
+                  ? 'Registrando...'
+                  : hasAckedActive
+                  ? '✓ Ocultar aviso'
+                  : '✓ Marcar como enterado'}
+              </Text>
+            </Pressable>
             {canCloseActive && (
               <>
                 <Pressable
@@ -532,12 +573,14 @@ export function HomeScreen({
                 </Pressable>
               </>
             )}
-            <Pressable
-              style={styles.whatsappBtn}
-              onPress={() => handleShareWhatsApp(activeAlert)}
-            >
-              <Text style={styles.whatsappBtnText}>Compartir alerta por WhatsApp</Text>
-            </Pressable>
+            {canBroadcastWhatsApp && (
+              <Pressable
+                style={styles.whatsappBtn}
+                onPress={() => handleShareWhatsApp(activeAlert)}
+              >
+                <Text style={styles.whatsappBtnText}>Compartir alerta por WhatsApp</Text>
+              </Pressable>
+            )}
           </View>
         </View>
       )}
@@ -634,104 +677,37 @@ export function HomeScreen({
         )}
       </Pressable>
 
-      {/* Información y Comunicados de Asociación Bello Horizonte */}
-      <View style={styles.card}>
-        <Pressable
-          style={styles.cardHeaderRow}
-          onPress={() => setInfoExpanded((prev) => !prev)}
-        >
-          <Text style={styles.cardTitle}>Info y Comunicados de la Asociación</Text>
-          <Text style={styles.smallLinkText}>{infoExpanded ? 'Ocultar' : 'Ver todo'}</Text>
-        </Pressable>
+      {/* Difusión (solo Presidenta, Tesorera o Admin) y Pruebas (solo Admin) */}
+      {canBroadcastWhatsApp && (
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>
+            {isAdmin ? 'Pruebas (Solo Admin) y Difusión' : 'Difusión Comunitaria'}
+          </Text>
+          <View style={styles.testButtonsRow}>
+            {isAdmin && (
+              <Pressable
+                style={[styles.secondaryButton, testingLocalAlarm && styles.secondaryButtonActive]}
+                onPress={handleLocalTestAlarm}
+                disabled={testingLocalAlarm}
+              >
+                <Text style={styles.secondaryButtonText}>
+                  {testingLocalAlarm ? 'Sonando prueba (5s)...' : 'Probar alarma local (5s)'}
+                </Text>
+              </Pressable>
+            )}
 
-        {announcements.length > 0 && (
-          <View style={styles.announcementItem}>
-            <Text style={styles.announcementTitle}>
-              📢 {announcements[0].titulo}
-            </Text>
-            <Text style={styles.helperText} numberOfLines={infoExpanded ? undefined : 2}>
-              {announcements[0].contenido}
-            </Text>
-          </View>
-        )}
+            <Pressable style={styles.whatsappBtn} onPress={() => handleShareWhatsApp(latestAlert)}>
+              <Text style={styles.whatsappBtnText}>Compartir por WhatsApp (wa.me)</Text>
+            </Pressable>
 
-        {infoExpanded && (
-          <View style={styles.infoExpandedBox}>
-            {assocInfo?.descripcion && (
-              <Text style={styles.helperText}>{assocInfo.descripcion}</Text>
-            )}
-            {assocInfo?.direccion && (
-              <Text style={styles.helperText}>📍 {assocInfo.direccion}</Text>
-            )}
-            {assocInfo && assocInfo.telefonos_emergencia.length > 0 && (
-              <View style={styles.subSection}>
-                <Text style={styles.subTitle}>Teléfonos de Emergencia</Text>
-                {assocInfo.telefonos_emergencia.map((item) => (
-                  <Pressable
-                    key={`${item.nombre}-${item.numero}`}
-                    onPress={() => Linking.openURL(`tel:${item.numero}`).catch(() => {})}
-                  >
-                    <Text style={styles.phoneLink}>
-                      📞 {item.nombre}: {item.numero}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            )}
-            {assocInfo && assocInfo.directiva.length > 0 && (
-              <View style={styles.subSection}>
-                <Text style={styles.subTitle}>Directiva</Text>
-                {assocInfo.directiva.map((d) => (
-                  <Text key={`${d.cargo}-${d.nombre}`} style={styles.helperText}>
-                    • {d.cargo}: {d.nombre}
-                  </Text>
-                ))}
-              </View>
-            )}
-            {announcements.slice(1).map((a) => (
-              <View key={a.id} style={styles.announcementItem}>
-                <Text style={styles.announcementTitle}>📢 {a.titulo}</Text>
-                <Text style={styles.helperText}>{a.contenido}</Text>
-              </View>
-            ))}
-            {assocInfo?.politica_privacidad_url && (
-              <Pressable onPress={handleOpenPrivacyPolicy}>
-                <Text style={styles.smallLinkText}>Ver Política de Privacidad (Ley 29733)</Text>
+            {isAdmin && (
+              <Pressable style={styles.simulateButton} onPress={handleSimulateIncomingAlert}>
+                <Text style={styles.simulateButtonText}>Simular alerta recibida (solo admin)</Text>
               </Pressable>
             )}
           </View>
-        )}
-      </View>
-
-      {/* Difusión y (solo para Admin) Pruebas de Alarma */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>
-          {isAdmin ? 'Pruebas (Solo Admin) y Difusión' : 'Difusión Comunitaria'}
-        </Text>
-        <View style={styles.testButtonsRow}>
-          {isAdmin && (
-            <Pressable
-              style={[styles.secondaryButton, testingLocalAlarm && styles.secondaryButtonActive]}
-              onPress={handleLocalTestAlarm}
-              disabled={testingLocalAlarm}
-            >
-              <Text style={styles.secondaryButtonText}>
-                {testingLocalAlarm ? 'Sonando prueba (5s)...' : 'Probar alarma local (5s)'}
-              </Text>
-            </Pressable>
-          )}
-
-          <Pressable style={styles.whatsappBtn} onPress={() => handleShareWhatsApp(latestAlert)}>
-            <Text style={styles.whatsappBtnText}>Compartir por WhatsApp (wa.me)</Text>
-          </Pressable>
-
-          {isAdmin && (
-            <Pressable style={styles.simulateButton} onPress={handleSimulateIncomingAlert}>
-              <Text style={styles.simulateButtonText}>Simular alerta recibida (solo admin)</Text>
-            </Pressable>
-          )}
         </View>
-      </View>
+      )}
 
       <Pressable style={styles.deleteAccountBtn} onPress={handleDeleteAccount}>
         <Text style={styles.deleteAccountText}>Eliminar mi cuenta (Ley 29733)</Text>

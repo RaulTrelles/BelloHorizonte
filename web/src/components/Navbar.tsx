@@ -8,7 +8,6 @@ import { Menu, ShieldAlert, X, Lock } from "lucide-react";
 const NAV_LINKS = [
   { href: "/", label: "Inicio" },
   { href: "/#emergencias", label: "Emergencias" },
-  { href: "/#comunicados", label: "Comunicados" },
   { href: "/#app-android", label: "App Android" },
   { href: "/privacidad", label: "Privacidad" },
 ];

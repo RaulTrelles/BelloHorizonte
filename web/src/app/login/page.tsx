@@ -12,6 +12,9 @@ import {
   AlertCircle,
   CheckCircle2,
   ArrowLeft,
+  Eye,
+  EyeOff,
+  Sparkles,
 } from "lucide-react";
 import {
   getSupabaseBrowserClient,
@@ -43,9 +46,11 @@ function LoginFormContent() {
   const [telefono, setTelefono] = useState("+51 ");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [consentimiento, setConsentimiento] = useState(false);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
@@ -92,6 +97,44 @@ function LoginFormContent() {
     } catch {
       setErrorMsg("Ocurrió un error inesperado al iniciar sesión con Google.");
       setGoogleLoading(false);
+    }
+  }
+
+  async function handlePasswordResetRequest() {
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) {
+      setErrorMsg(
+        "Supabase no está configurado. Define NEXT_PUBLIC_SUPABASE_URL y NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY."
+      );
+      return;
+    }
+
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      setErrorMsg("Ingresa tu correo electrónico para recibir el enlace.");
+      return;
+    }
+
+    setResetLoading(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+      if (error) throw error;
+      setInfoMsg(
+        "Si el correo está registrado, recibirás un enlace para restablecer tu contraseña."
+      );
+    } catch (error) {
+      setErrorMsg(
+        error instanceof Error
+          ? error.message
+          : "No se pudo enviar el enlace de recuperación."
+      );
+    } finally {
+      setResetLoading(false);
     }
   }
 
@@ -232,64 +275,149 @@ function LoginFormContent() {
   }
 
   return (
-    <div className="mx-auto flex min-h-[calc(100vh-12rem)] max-w-md flex-col justify-center px-4 py-12 sm:px-6">
-      <Link
-        href="/"
-        className="mb-6 inline-flex items-center gap-1.5 text-sm font-medium text-brand-700 transition hover:text-brand-900"
-      >
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-        Volver al Portal
-      </Link>
+    <section className="relative flex items-center overflow-hidden bg-gradient-to-br from-slate-950 via-brand-950 to-brand-900 text-white lg:min-h-[calc(100vh-4rem)]">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 right-0 h-96 w-96 rounded-full bg-amber-400/20 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-24 -left-16 h-96 w-96 rounded-full bg-sky-400/20 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute left-1/2 top-1/2 h-80 w-80 -translate-x-1/2 -translate-y-1/2 rounded-full bg-brand-400/15 blur-3xl"
+      />
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-        <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-800 text-white shadow-sm">
-            <ShieldAlert className="h-6 w-6" aria-hidden="true" />
-          </span>
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">
-              {mode === "login" ? "Iniciar Sesión" : "Crear Cuenta"}
-            </h1>
-            <p className="text-xs text-slate-500">
-              Asociación Bello Horizonte · Acceso Directiva y Vecinos
-            </p>
+      <div className="relative mx-auto w-full max-w-6xl px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
+        <div className="mb-4 flex items-center justify-between">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.07] px-3.5 py-1.5 text-xs font-medium text-brand-100 backdrop-blur-md transition hover:border-amber-300/40 hover:bg-white/[0.12] hover:text-amber-200"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            Volver al Portal
+          </Link>
+        </div>
+
+        <div className="grid items-center gap-6 lg:grid-cols-12 lg:gap-10">
+          {/* Columna visual: Imagen oficial de Bello Horizonte con Glassmorphism */}
+          <div className="order-1 lg:col-span-5">
+            {/* Vista compacta en móvil */}
+            <div className="relative overflow-hidden rounded-2xl border border-white/20 bg-white/[0.08] p-1.5 shadow-2xl shadow-black/50 backdrop-blur-xl lg:hidden">
+              <div className="relative overflow-hidden rounded-xl">
+                <img
+                  src="/images/hero-bello-horizonte.png"
+                  alt="Asociación Bello Horizonte — Un mejor horizonte, juntos"
+                  className="h-36 w-full object-cover object-center"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/35 to-transparent" />
+                <div className="absolute bottom-2.5 left-3 right-3 flex items-center gap-3">
+                  <img
+                    src="/images/app-icon.png"
+                    alt="Ícono Bello Horizonte"
+                    className="h-9 w-9 rounded-xl border border-white/25 shadow"
+                  />
+                  <div>
+                    <p className="text-xs font-extrabold text-white">
+                      Portal Vecinal Bello Horizonte
+                    </p>
+                    <p className="text-[11px] font-medium text-amber-300">
+                      Un mejor horizonte, juntos
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Vista destacada en escritorio */}
+            <div className="hidden flex-col items-center lg:flex">
+              <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-amber-300/35 bg-amber-400/15 px-3.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-amber-200 backdrop-blur-md">
+                <Sparkles className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                Portal Seguro · Ley N.° 29733
+              </div>
+
+              <div className="relative w-full max-w-[265px] pb-3">
+                <div className="rounded-[2.3rem] border border-white/25 bg-white/[0.08] p-2 shadow-2xl shadow-black/60 backdrop-blur-2xl">
+                  <div className="overflow-hidden rounded-[1.85rem] border border-white/15 bg-slate-900">
+                    <img
+                      src="/images/hero-bello-horizonte.png"
+                      alt="Asociación Bello Horizonte — Un mejor horizonte, juntos"
+                      className="h-auto w-full object-cover"
+                    />
+                  </div>
+                </div>
+
+                <div className="absolute bottom-0 -left-4 flex items-center gap-2.5 rounded-2xl border border-white/25 bg-slate-900/70 p-2.5 shadow-xl backdrop-blur-xl">
+                  <img
+                    src="/images/app-icon.png"
+                    alt="Ícono Bello Horizonte"
+                    className="h-10 w-10 rounded-xl shadow"
+                  />
+                  <div>
+                    <p className="text-xs font-extrabold text-white">
+                      Portal Bello Horizonte
+                    </p>
+                    <p className="text-[11px] font-medium text-amber-300">
+                      Alarma · Finanzas · Actas
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
 
-        {/* Selector de modo */}
-        <div className="mt-6 grid grid-cols-2 rounded-xl bg-slate-100 p-1">
-          <button
-            type="button"
-            onClick={() => {
-              setMode("login");
-              setErrorMsg(null);
-            }}
-            className={`rounded-lg py-2 text-sm font-semibold transition ${
-              mode === "login"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            Ingresar
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode("register");
-              setErrorMsg(null);
-            }}
-            className={`rounded-lg py-2 text-sm font-semibold transition ${
-              mode === "register"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            Registrarse
-          </button>
-        </div>
+          {/* Columna de formulario Glassmorphism */}
+          <div className="order-2 mx-auto w-full max-w-lg lg:col-span-7">
+            <div className="rounded-3xl border border-white/20 bg-white/[0.08] p-5 text-white shadow-2xl shadow-black/50 backdrop-blur-2xl sm:p-6">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-300/35 bg-amber-400/15 text-amber-300 shadow-md backdrop-blur-md">
+                  <ShieldAlert className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div>
+                  <h1 className="text-lg font-bold text-white sm:text-xl">
+                    {mode === "login" ? "Iniciar Sesión" : "Crear Cuenta"}
+                  </h1>
+                  <p className="text-xs text-brand-100/80">
+                    Asociación Bello Horizonte · Acceso Directiva y Vecinos
+                  </p>
+                </div>
+              </div>
+
+              {/* Selector de modo */}
+              <div className="mt-4 grid grid-cols-2 rounded-xl border border-white/15 bg-white/[0.06] p-1 backdrop-blur-md">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("login");
+                    setErrorMsg(null);
+                  }}
+                  className={`rounded-lg py-1.5 text-sm font-semibold transition ${
+                    mode === "login"
+                      ? "bg-amber-400 text-slate-950 shadow-sm"
+                      : "text-brand-100 hover:text-white"
+                  }`}
+                >
+                  Ingresar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("register");
+                    setErrorMsg(null);
+                  }}
+                  className={`rounded-lg py-1.5 text-sm font-semibold transition ${
+                    mode === "register"
+                      ? "bg-amber-400 text-slate-950 shadow-sm"
+                      : "text-brand-100 hover:text-white"
+                  }`}
+                >
+                  Registrarse
+                </button>
+              </div>
 
         {!configured && (
-          <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+          <div className="mt-4 rounded-xl border border-amber-300/30 bg-amber-400/15 p-3 text-xs text-amber-100 backdrop-blur-md">
             <strong>Configuración pendiente:</strong> Define{" "}
             <code>NEXT_PUBLIC_SUPABASE_URL</code> y{" "}
             <code>NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> en{" "}
@@ -300,10 +428,10 @@ function LoginFormContent() {
         {errorMsg && (
           <div
             role="alert"
-            className="mt-5 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800"
+            className="mt-4 flex items-start gap-2 rounded-xl border border-red-400/35 bg-red-500/20 p-3 text-xs text-red-100 backdrop-blur-md sm:text-sm"
           >
             <AlertCircle
-              className="mt-0.5 h-4 w-4 shrink-0 text-red-600"
+              className="mt-0.5 h-4 w-4 shrink-0 text-red-300"
               aria-hidden="true"
             />
             <span>{errorMsg}</span>
@@ -313,10 +441,10 @@ function LoginFormContent() {
         {infoMsg && (
           <div
             role="status"
-            className="mt-5 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-800"
+            className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/20 p-3 text-xs text-emerald-100 backdrop-blur-md sm:text-sm"
           >
             <CheckCircle2
-              className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
+              className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300"
               aria-hidden="true"
             />
             <span>{infoMsg}</span>
@@ -324,12 +452,12 @@ function LoginFormContent() {
         )}
 
         {/* Botón Google OAuth */}
-        <div className="mt-5">
+        <div className="mt-4">
           <button
             type="button"
             onClick={handleGoogleSignIn}
             disabled={googleLoading || loading || !configured}
-            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-white/25 bg-white/15 px-4 py-2 text-sm font-semibold text-white shadow-sm backdrop-blur-md transition hover:bg-white/25 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {googleLoading ? (
               <>
@@ -365,53 +493,73 @@ function LoginFormContent() {
             )}
           </button>
 
-          <div className="relative my-5">
+          <div className="relative my-3.5">
             <div className="absolute inset-0 flex items-center" aria-hidden="true">
-              <div className="w-full border-t border-slate-200" />
+              <div className="w-full border-t border-white/15" />
             </div>
             <div className="relative flex justify-center text-xs">
-              <span className="bg-white px-2.5 text-slate-500">
+              <span className="rounded-full bg-slate-900/70 px-3 py-0.5 text-brand-100/80 backdrop-blur-md">
                 o continúa con tu correo
               </span>
             </div>
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-3">
           {mode === "register" && (
             <>
-              <div>
-                <label
-                  htmlFor="dni"
-                  className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
-                >
-                  DNI (8 dígitos — para vincular al Padrón Oficial)
-                </label>
-                <input
-                  id="dni"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={8}
-                  required
-                  value={dni}
-                  onChange={(e) =>
-                    setDni(e.target.value.replace(/\D/g, "").slice(0, 8))
-                  }
-                  placeholder="Ej. 48027278"
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-200"
-                />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="dni"
+                    className="block text-[11px] font-semibold uppercase tracking-wide text-brand-100"
+                  >
+                    DNI (8 dígitos)
+                  </label>
+                  <input
+                    id="dni"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={8}
+                    required
+                    value={dni}
+                    onChange={(e) =>
+                      setDni(e.target.value.replace(/\D/g, "").slice(0, 8))
+                    }
+                    placeholder="Ej. 48027278"
+                    className="mt-1 w-full rounded-xl border border-white/15 bg-white/[0.08] px-3.5 py-2 font-mono text-sm text-white placeholder:text-slate-400 focus:border-amber-300/70 focus:bg-white/[0.12] focus:outline-none focus:ring-2 focus:ring-amber-400/25"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="telefono"
+                    className="block text-[11px] font-semibold uppercase tracking-wide text-brand-100"
+                  >
+                    Celular (Perú +51)
+                  </label>
+                  <input
+                    id="telefono"
+                    type="tel"
+                    required
+                    value={telefono}
+                    onChange={(e) => setTelefono(e.target.value)}
+                    placeholder="+51 987 654 321"
+                    className="mt-1 w-full rounded-xl border border-white/15 bg-white/[0.08] px-3.5 py-2 text-sm text-white placeholder:text-slate-400 focus:border-amber-300/70 focus:bg-white/[0.12] focus:outline-none focus:ring-2 focus:ring-amber-400/25"
+                  />
+                </div>
               </div>
 
               <div>
                 <label
                   htmlFor="nombre"
-                  className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
+                  className="block text-[11px] font-semibold uppercase tracking-wide text-brand-100"
                 >
                   Nombre completo
                 </label>
-                <div className="relative mt-1.5">
+                <div className="relative mt-1">
                   <User
-                    className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400"
+                    className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-300"
                     aria-hidden="true"
                   />
                   <input
@@ -421,27 +569,9 @@ function LoginFormContent() {
                     value={nombre}
                     onChange={(e) => setNombre(e.target.value)}
                     placeholder="Ej. María Quispe Mendoza"
-                    className="w-full rounded-xl border border-slate-300 py-2.5 pl-9 pr-3.5 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-200"
+                    className="w-full rounded-xl border border-white/15 bg-white/[0.08] py-2 pl-9 pr-3.5 text-sm text-white placeholder:text-slate-400 focus:border-amber-300/70 focus:bg-white/[0.12] focus:outline-none focus:ring-2 focus:ring-amber-400/25"
                   />
                 </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="telefono"
-                  className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
-                >
-                  Celular (Perú +51)
-                </label>
-                <input
-                  id="telefono"
-                  type="tel"
-                  required
-                  value={telefono}
-                  onChange={(e) => setTelefono(e.target.value)}
-                  placeholder="+51 987 654 321"
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-200"
-                />
               </div>
             </>
           )}
@@ -449,13 +579,13 @@ function LoginFormContent() {
           <div>
             <label
               htmlFor="email"
-              className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
+              className="block text-[11px] font-semibold uppercase tracking-wide text-brand-100"
             >
               Correo electrónico
             </label>
-            <div className="relative mt-1.5">
+            <div className="relative mt-1">
               <Mail
-                className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400"
+                className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-300"
                 aria-hidden="true"
               />
               <input
@@ -466,7 +596,7 @@ function LoginFormContent() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="vecino@ejemplo.pe"
-                className="w-full rounded-xl border border-slate-300 py-2.5 pl-9 pr-3.5 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-200"
+                className="w-full rounded-xl border border-white/15 bg-white/[0.08] py-2 pl-9 pr-3.5 text-sm text-white placeholder:text-slate-400 focus:border-amber-300/70 focus:bg-white/[0.12] focus:outline-none focus:ring-2 focus:ring-amber-400/25"
               />
             </div>
           </div>
@@ -474,18 +604,18 @@ function LoginFormContent() {
           <div>
             <label
               htmlFor="password"
-              className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
+              className="block text-[11px] font-semibold uppercase tracking-wide text-brand-100"
             >
               Contraseña
             </label>
-            <div className="relative mt-1.5">
+            <div className="relative mt-1">
               <Lock
-                className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400"
+                className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-300"
                 aria-hidden="true"
               />
               <input
                 id="password"
-                type="password"
+                type={showPassword ? "text" : "password"}
                 required
                 minLength={8}
                 autoComplete={
@@ -494,24 +624,53 @@ function LoginFormContent() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full rounded-xl border border-slate-300 py-2.5 pl-9 pr-3.5 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-200"
+                className="w-full rounded-xl border border-white/15 bg-white/[0.08] py-2 pl-9 pr-10 text-sm text-white placeholder:text-slate-400 focus:border-amber-300/70 focus:bg-white/[0.12] focus:outline-none focus:ring-2 focus:ring-amber-400/25"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={
+                  showPassword ? "Ocultar contraseña" : "Ver contraseña"
+                }
+                className="absolute right-2.5 top-1.5 rounded-md p-1 text-slate-300 transition hover:text-white"
+              >
+                {showPassword ? (
+                  <EyeOff className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
             </div>
           </div>
 
+          {mode === "login" && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={resetLoading || loading || googleLoading || !configured}
+                onClick={() => void handlePasswordResetRequest()}
+                className="text-xs font-semibold text-amber-300 underline hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {resetLoading
+                  ? "Enviando enlace..."
+                  : "¿Olvidaste tu contraseña?"}
+              </button>
+            </div>
+          )}
+
           {mode === "register" && (
-            <label className="flex items-start gap-2.5 text-xs text-slate-600">
+            <label className="flex items-start gap-2.5 text-xs text-brand-100/90">
               <input
                 type="checkbox"
                 checked={consentimiento}
                 onChange={(e) => setConsentimiento(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-700 focus:ring-brand-500"
+                className="mt-0.5 h-4 w-4 rounded border-white/30 bg-white/10 text-amber-400 focus:ring-amber-400"
               />
               <span>
                 Acepto el tratamiento de mis datos personales conforme a la{" "}
                 <Link
                   href="/privacidad"
-                  className="font-semibold text-brand-700 underline hover:text-brand-900"
+                  className="font-semibold text-amber-300 underline hover:text-amber-200"
                 >
                   Política de Privacidad (Ley N.° 29733)
                 </Link>
@@ -523,7 +682,7 @@ function LoginFormContent() {
           <button
             type="submit"
             disabled={loading || googleLoading || !configured}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-800 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-900 disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-bold text-slate-950 shadow-lg shadow-amber-950/30 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {loading ? (
               <>
@@ -537,8 +696,11 @@ function LoginFormContent() {
             )}
           </button>
         </form>
+            </div>
+          </div>
+        </div>
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -546,8 +708,8 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-[60vh] items-center justify-center">
-          <Loader2 className="h-6 w-6 animate-spin text-brand-700" />
+        <div className="flex min-h-[calc(100vh-4rem)] items-center justify-center bg-gradient-to-br from-slate-950 via-brand-950 to-brand-900">
+          <Loader2 className="h-6 w-6 animate-spin text-amber-300" />
         </div>
       }
     >

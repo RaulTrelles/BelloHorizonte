@@ -18,6 +18,7 @@ import type {
   MeetingAttendanceRecord,
   MeetingDetailsBundle,
   MeetingRecord,
+  MeetingRosterAttendanceEntry,
   MeetingStatus,
   MemberNameRow,
   MembershipRecord,
@@ -36,6 +37,14 @@ import type {
   TranscriptRecord,
   AccountStatementRecord,
   DirectoryEntry,
+  RosterRecord,
+  ConceptCollectionSummaryRecord,
+  ConceptDelinquentRecord,
+  FeeConceptRecord,
+  FeeConceptType,
+  MemberChargeRecord,
+  FineRateScheduleRecord,
+  MeetingOverviewCountRecord,
 } from '../types/database';
 import { getSupabaseClient } from './supabaseClient';
 
@@ -103,6 +112,10 @@ const MINUTES_SELECT_COLUMNS =
  */
 export function canUseAdminTestControls(role: MembershipRole | null | undefined): boolean {
   return role === 'admin';
+}
+
+export function canApproveNewMembers(role: MembershipRole | null | undefined): boolean {
+  return role === 'admin' || role === 'presidente' || role === 'tesorero';
 }
 
 /**
@@ -361,6 +374,65 @@ export async function signInWithGoogle(options?: {
 // ============================================================================
 // Perfil, Membresía y Token FCM
 // ============================================================================
+
+export interface DniPrecheckResult {
+  ok: boolean;
+  code: string;
+  message: string;
+}
+
+export async function validateDniRegistrationPrecheck(params: {
+  dni: string;
+  nombre: string;
+  telefono: string;
+  email?: string;
+}): Promise<DniPrecheckResult> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('validate_dni_registration_precheck', {
+    p_dni: params.dni.replace(/\D/g, '').slice(0, 8),
+    p_nombre: params.nombre.trim(),
+    p_telefono: params.telefono.trim(),
+    p_email: params.email?.trim() || null,
+  });
+  if (error) {
+    throw error;
+  }
+  return (data ?? {
+    ok: false,
+    code: 'PRECHECK_ERROR',
+    message: 'No se pudo validar tus datos en el Padrón Oficial.',
+  }) as DniPrecheckResult;
+}
+
+export async function requestPasswordResetByEmail(email: string): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase());
+  if (error) {
+    throw error;
+  }
+}
+
+export async function requestGroupAccessByDni(params: {
+  dni: string;
+  nombre: string;
+  telefono: string;
+  consentimiento: boolean;
+  direccionLote: string;
+}): Promise<JoinGroupResult> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('request_group_access_by_dni', {
+    p_dni: params.dni.replace(/\D/g, '').slice(0, 8),
+    p_nombre: params.nombre.trim(),
+    p_telefono: params.telefono.trim(),
+    p_consentimiento: params.consentimiento,
+    p_direccion_lote: params.direccionLote.trim(),
+  });
+
+  if (error) {
+    throw error;
+  }
+  return data as JoinGroupResult;
+}
 
 export async function joinGroupByCode(params: {
   codigo: string;
@@ -1422,4 +1494,341 @@ export async function getMyAccountStatement(
     throw error;
   }
   return (data ?? []) as AccountStatementRecord[];
+}
+
+export function canManageRoster(role?: MembershipRole | null): boolean {
+  return role === 'admin' || role === 'presidente' || role === 'tesorero';
+}
+
+export function canEditRoster(role?: MembershipRole | null): boolean {
+  return role === 'admin' || role === 'presidente';
+}
+
+export async function getAssociationRoster(groupId: string): Promise<RosterRecord[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('association_roster')
+    .select(
+      'id, group_id, apellidos_nombres, manzana, lote, dni, telefono, correo, rol_asignado, linked_user_id, estado, fecha_desde, fecha_hasta, created_at'
+    )
+    .eq('group_id', groupId)
+    .order('apellidos_nombres', { ascending: true });
+  if (error) {
+    throw error;
+  }
+  return (data ?? []) as RosterRecord[];
+}
+
+export async function addRosterMember(params: {
+  groupId: string;
+  apellidosNombres: string;
+  dni?: string | null;
+  manzana?: string | null;
+  lote?: string | null;
+  telefono?: string | null;
+  fechaDesde: string;
+  createdBy: string;
+}): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.from('association_roster').insert({
+    group_id: params.groupId,
+    apellidos_nombres: params.apellidosNombres.trim(),
+    dni: params.dni?.trim() || null,
+    manzana: params.manzana?.trim().toUpperCase() || null,
+    lote: params.lote?.trim() || null,
+    telefono: params.telefono?.trim() || null,
+    fecha_desde: params.fechaDesde,
+    fecha_hasta: null,
+    created_by: params.createdBy,
+  });
+  if (error) {
+    throw error;
+  }
+}
+
+export async function updateRosterMember(params: {
+  rosterId: string;
+  groupId: string;
+  apellidosNombres: string;
+  dni?: string | null;
+  manzana?: string | null;
+  lote?: string | null;
+  telefono?: string | null;
+  rolAsignado: MembershipRole;
+  fechaDesde: string;
+  fechaHasta?: string | null;
+}): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase
+    .from('association_roster')
+    .update({
+      apellidos_nombres: params.apellidosNombres.trim(),
+      dni: params.dni?.trim() || null,
+      manzana: params.manzana?.trim().toUpperCase() || null,
+      lote: params.lote?.trim() || null,
+      telefono: params.telefono?.trim() || null,
+      rol_asignado: params.rolAsignado,
+      fecha_desde: params.fechaDesde,
+      fecha_hasta: params.fechaHasta?.trim() || null,
+    })
+    .eq('id', params.rosterId)
+    .eq('group_id', params.groupId);
+  if (error) {
+    throw error;
+  }
+}
+
+export async function getGroupMeetingsOverview(
+  groupId: string
+): Promise<MeetingOverviewCountRecord[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('get_group_meetings_overview', {
+    p_group_id: groupId,
+  });
+  if (error) {
+    throw error;
+  }
+  return (data ?? []) as MeetingOverviewCountRecord[];
+}
+
+export async function getMeetingRosterAttendance(
+  meetingId: string
+): Promise<MeetingRosterAttendanceEntry[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('get_meeting_attendance_roster', {
+    p_meeting_id: meetingId,
+  });
+  if (error) {
+    throw error;
+  }
+  return (data ?? []) as MeetingRosterAttendanceEntry[];
+}
+
+export async function getConceptCollectionSummary(
+  groupId: string,
+  year: number | null,
+  month: number | null
+): Promise<ConceptCollectionSummaryRecord[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('get_concept_collection_summary', {
+    p_group_id: groupId,
+    p_year: year,
+    p_month: month,
+  });
+  if (error) {
+    throw error;
+  }
+  return (data ?? []) as ConceptCollectionSummaryRecord[];
+}
+
+export async function getConceptDelinquentsDetail(
+  groupId: string,
+  conceptKey: string | null,
+  year: number | null,
+  month: number | null
+): Promise<ConceptDelinquentRecord[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('get_concept_delinquents_detail', {
+    p_group_id: groupId,
+    p_concept_key: conceptKey,
+    p_year: year,
+    p_month: month,
+  });
+  if (error) {
+    throw error;
+  }
+  return (data ?? []) as ConceptDelinquentRecord[];
+}
+
+export async function createProjectConcept(params: {
+  groupId: string;
+  titulo: string;
+  categoria: string;
+  descripcion?: string | null;
+  metaDinamica: boolean;
+  metaRecaudacion: number;
+  costoServicio: number;
+  createdBy: string;
+}): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.from('projects').insert({
+    group_id: params.groupId,
+    titulo: params.titulo.trim(),
+    categoria: params.categoria,
+    descripcion: params.descripcion?.trim() || null,
+    estado: 'aprobado',
+    meta_dinamica: params.metaDinamica,
+    meta_recaudacion: params.metaDinamica ? 0 : Math.max(0, params.metaRecaudacion),
+    costo_servicio: Math.max(0, params.costoServicio),
+    created_by: params.createdBy,
+  });
+  if (error) {
+    throw error;
+  }
+}
+
+export async function getGroupFeeConcepts(groupId: string): Promise<FeeConceptRecord[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('fee_concepts')
+    .select('id, group_id, project_id, titulo, tipo, monto, periodo, fecha_vencimiento, created_at')
+    .eq('group_id', groupId)
+    .order('created_at', { ascending: false });
+  if (error) {
+    throw error;
+  }
+  return (data ?? []) as FeeConceptRecord[];
+}
+
+export async function createFeeConceptAndAssign(params: {
+  groupId: string;
+  projectId?: string | null;
+  titulo: string;
+  tipo: FeeConceptType;
+  monto: number;
+  periodo: string;
+  fechaVencimiento?: string | null;
+  createdBy: string;
+}): Promise<number> {
+  const supabase = getSupabaseClient();
+  const { data: created, error } = await supabase
+    .from('fee_concepts')
+    .insert({
+      group_id: params.groupId,
+      project_id: params.projectId || null,
+      titulo: params.titulo.trim(),
+      tipo: params.tipo,
+      monto: params.monto,
+      periodo: params.periodo,
+      fecha_vencimiento: params.fechaVencimiento || null,
+      created_by: params.createdBy,
+    })
+    .select('id')
+    .single();
+  if (error) {
+    throw error;
+  }
+  const { data: assignedCount, error: genErr } = await supabase.rpc(
+    'generate_charges_for_concept',
+    { p_fee_concept_id: created.id }
+  );
+  if (genErr) {
+    throw genErr;
+  }
+  return Number(assignedCount ?? 0);
+}
+
+export async function getGroupChargesForTreasury(
+  groupId: string
+): Promise<MemberChargeRecord[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('member_charges')
+    .select(
+      'id, group_id, user_id, roster_id, tipo_origen, fee_concept_id, fine_id, descripcion, monto_total, monto_pagado, estado, fecha_vencimiento, created_at'
+    )
+    .eq('group_id', groupId)
+    .neq('estado', 'anulado')
+    .order('created_at', { ascending: false })
+    .limit(400);
+  if (error) {
+    throw error;
+  }
+  return (data ?? []) as MemberChargeRecord[];
+}
+
+export async function registerChargePayment(params: {
+  chargeId: string;
+  monto: number;
+  metodo?: string;
+  notas?: string | null;
+}): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.rpc('register_charge_payment', {
+    p_charge_id: params.chargeId,
+    p_monto: params.monto,
+    p_metodo: params.metodo ?? 'efectivo',
+    p_notas: params.notas ?? null,
+  });
+  if (error) {
+    throw error;
+  }
+}
+
+export async function getFineRateSchedules(
+  groupId: string
+): Promise<FineRateScheduleRecord[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('fine_rate_schedules')
+    .select('*')
+    .eq('group_id', groupId)
+    .order('vigente_desde', { ascending: false });
+  if (error) {
+    throw error;
+  }
+  return (data ?? []) as FineRateScheduleRecord[];
+}
+
+export async function addFineRateSchedule(params: {
+  groupId: string;
+  vigenteDesde: string;
+  vigenteHasta?: string | null;
+  montoDirigente: number;
+  montoVecino: number;
+  acuerdoReferencia?: string | null;
+  createdBy: string;
+}): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.from('fine_rate_schedules').insert({
+    group_id: params.groupId,
+    vigente_desde: params.vigenteDesde,
+    vigente_hasta: params.vigenteHasta?.trim() || null,
+    monto_dirigente: params.montoDirigente,
+    monto_vecino: params.montoVecino,
+    acuerdo_referencia: params.acuerdoReferencia?.trim() || null,
+    activo: true,
+    created_by: params.createdBy,
+  });
+  if (error) {
+    throw error;
+  }
+}
+
+export async function deleteFineRateSchedule(
+  scheduleId: string,
+  groupId: string
+): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase
+    .from('fine_rate_schedules')
+    .delete()
+    .eq('id', scheduleId)
+    .eq('group_id', groupId);
+  if (error) {
+    throw error;
+  }
+}
+
+export interface ReniecLookupResult {
+  found: boolean;
+  dni?: string;
+  apellidosNombres?: string;
+  nombreCompleto?: string;
+  error?: string;
+}
+
+export async function lookupReniecDni(dni: string): Promise<ReniecLookupResult> {
+  const clean = dni.replace(/\D/g, '');
+  if (!/^\d{8}$/.test(clean)) {
+    return { found: false, error: 'Ingresa un DNI válido de 8 dígitos.' };
+  }
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.functions.invoke('reniec-dni', {
+    body: { numero: clean },
+  });
+  if (error) {
+    throw new Error(error.message || 'No se pudo consultar RENIEC.');
+  }
+  return (data ?? { found: false }) as ReniecLookupResult;
 }

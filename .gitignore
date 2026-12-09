@@ -12,6 +12,7 @@ google-services.json
 GoogleService-Info.plist
 *firebase-adminsdk*.json
 serviceAccountKey.json
+client_secret_*.json
 *.jks
 *.keystore
 key.properties

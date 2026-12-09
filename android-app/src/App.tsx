@@ -13,6 +13,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AdminScreen } from './screens/AdminScreen';
 import { CommunityScreen } from './screens/CommunityScreen';
+import { FinanzasScreen } from './screens/FinanzasScreen';
 import { HistoryScreen } from './screens/HistoryScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { JoinScreen } from './screens/JoinScreen';
@@ -27,6 +28,7 @@ import {
   subscribeAlarmState,
 } from './services/alarmController';
 import {
+  canApproveNewMembers,
   canUseAdminTestControls,
   getCurrentSession,
   getDeviceBrandLabel,
@@ -46,7 +48,7 @@ import { getSupabaseClient, isSupabaseConfigured } from './services/supabaseClie
 import type { ActiveAlarmState } from './types/alarm';
 import type { MembershipWithGroup, ProfileRecord } from './types/database';
 
-type MainTab = 'home' | 'community' | 'meetings' | 'history' | 'admin';
+type MainTab = 'home' | 'community' | 'meetings' | 'finanzas' | 'history' | 'admin';
 
 function extractUserDisplayName(session: Session | null, profile: ProfileRecord | null): string {
   if (profile?.nombre?.trim()) {
@@ -281,7 +283,7 @@ export default function App(): React.JSX.Element {
       );
     }
 
-    const isAdmin = canUseAdminTestControls(membership.rol);
+    const isAdmin = canApproveNewMembers(membership.rol);
 
     return (
       <SafeAreaView style={styles.mainShell}>
@@ -340,6 +342,12 @@ export default function App(): React.JSX.Element {
                   onClearInitialMeetingId={() => setSelectedMeetingId(null)}
                 />
               )}
+              {activeTab === 'finanzas' && (
+                <FinanzasScreen
+                  membership={membership}
+                  currentUserId={session.user.id}
+                />
+              )}
               {activeTab === 'history' && (
                 <HistoryScreen
                   membership={membership}
@@ -356,7 +364,7 @@ export default function App(): React.JSX.Element {
           )}
         </View>
 
-        {/* Barra de navegación inferior: Inicio, Reuniones, Historial y (solo admin) Admin */}
+        {/* Barra de navegación inferior: Inicio, Padrón, Reuniones, Finanzas y (Admin o Historial) */}
         <View style={styles.tabBar}>
           <TabItem
             label="Inicio"
@@ -367,7 +375,7 @@ export default function App(): React.JSX.Element {
             }}
           />
           <TabItem
-            label="Comunidad"
+            label="Padrón"
             active={!showPermissionsScreen && activeTab === 'community'}
             onPress={() => {
               setShowPermissionsScreen(false);
@@ -383,20 +391,29 @@ export default function App(): React.JSX.Element {
             }}
           />
           <TabItem
-            label="Historial"
-            active={!showPermissionsScreen && activeTab === 'history'}
+            label="Finanzas"
+            active={!showPermissionsScreen && activeTab === 'finanzas'}
             onPress={() => {
               setShowPermissionsScreen(false);
-              setActiveTab('history');
+              setActiveTab('finanzas');
             }}
           />
-          {isAdmin && (
+          {isAdmin ? (
             <TabItem
               label="Admin"
               active={!showPermissionsScreen && activeTab === 'admin'}
               onPress={() => {
                 setShowPermissionsScreen(false);
                 setActiveTab('admin');
+              }}
+            />
+          ) : (
+            <TabItem
+              label="Historial"
+              active={!showPermissionsScreen && activeTab === 'history'}
+              onPress={() => {
+                setShowPermissionsScreen(false);
+                setActiveTab('history');
               }}
             />
           )}

@@ -53,6 +53,60 @@ function formatDateOnlyPE(isoDate: string): string {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
+const MONTH_SHORT_PE: Record<string, string> = {
+  "01": "Ene",
+  "02": "Feb",
+  "03": "Mar",
+  "04": "Abr",
+  "05": "May",
+  "06": "Jun",
+  "07": "Jul",
+  "08": "Ago",
+  "09": "Sep",
+  "10": "Oct",
+  "11": "Nov",
+  "12": "Dic",
+};
+
+function getIsoDateOnlyPE(iso?: string | null): string {
+  if (!iso) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  if (/^\d{4}-\d{2}$/.test(iso)) return `${iso}-01`;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Lima",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(d);
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
+function formatPeriodPE(iso?: string | null): string {
+  if (!iso) return "—";
+  if (/^\d{4}-\d{2}$/.test(iso)) {
+    const [y, m] = iso.split("-");
+    return `${MONTH_SHORT_PE[m] ?? m} ${y}`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    const [y, m] = iso.split("-");
+    return `${MONTH_SHORT_PE[m] ?? m} ${y}`;
+  }
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  try {
+    const ymd = getIsoDateOnlyPE(iso);
+    const [y, m] = ymd.split("-");
+    return `${MONTH_SHORT_PE[m] ?? m} ${y}`;
+  } catch {
+    return iso.slice(0, 7);
+  }
+}
+
 function findRateForDate(
   schedules: FineRateScheduleRow[],
   isoDate: string
@@ -71,12 +125,52 @@ interface TreasuryTabProps {
   groupId: string;
   currentUserId: string;
   currentRole: MemberRole;
+  viewMode?: "member" | "cuotas" | "multas" | "estado_cuenta";
+}
+
+const MONTH_NAMES_PE: Record<string, string> = {
+  "01": "Enero",
+  "02": "Febrero",
+  "03": "Marzo",
+  "04": "Abril",
+  "05": "Mayo",
+  "06": "Junio",
+  "07": "Julio",
+  "08": "Agosto",
+  "09": "Septiembre",
+  "10": "Octubre",
+  "11": "Noviembre",
+  "12": "Diciembre",
+};
+
+function getYearMonthPE(iso?: string | null): { year: string; month: string } {
+  if (!iso) return { year: "", month: "" };
+  if (/^\d{4}-\d{2}$/.test(iso)) {
+    return { year: iso.slice(0, 4), month: iso.slice(5, 7) };
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    return { year: iso.slice(0, 4), month: iso.slice(5, 7) };
+  }
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return { year: "", month: "" };
+  try {
+    const formatted = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Lima",
+      year: "numeric",
+      month: "2-digit",
+    }).format(d);
+    const [year, month] = formatted.split("-");
+    return { year: year ?? "", month: month ?? "" };
+  } catch {
+    return { year: iso.slice(0, 4), month: iso.slice(5, 7) };
+  }
 }
 
 export function TreasuryTab({
   groupId,
   currentUserId,
   currentRole,
+  viewMode,
 }: TreasuryTabProps) {
   // Regla innegociable: Presidenta SOLO VE tesorería; solo Tesorera y Admin cobran/crean cuotas.
   const canCollectPayments =
@@ -87,6 +181,8 @@ export function TreasuryTab({
     currentRole === "tesorero" ||
     currentRole === "presidente" ||
     currentRole === "admin";
+  const effectiveViewMode: "member" | "cuotas" | "multas" | "estado_cuenta" =
+    !canViewGroupTreasury ? "member" : viewMode ?? "cuotas";
 
   const [myStatement, setMyStatement] = useState<AccountStatementRow[]>([]);
   const [concepts, setConcepts] = useState<FeeConceptRow[]>([]);
@@ -107,6 +203,7 @@ export function TreasuryTab({
   const [feeTitle, setFeeTitle] = useState("");
   const [feeType, setFeeType] = useState<FeeConceptType>("cuota_ordinaria");
   const [feeAmount, setFeeAmount] = useState("");
+  const [feePeriod, setFeePeriod] = useState(() => todayIsoPeru().slice(0, 7));
   const [feeDueDate, setFeeDueDate] = useState("");
   const [feeProjectId, setFeeProjectId] = useState("");
 
@@ -123,8 +220,12 @@ export function TreasuryTab({
   const [schedRef, setSchedRef] = useState("");
   const [savingSchedule, setSavingSchedule] = useState(false);
 
-  // Filtro de Estado de Cuenta por vecino en Control de Cuotas y Morosidad
+  // Filtros de Estado de Cuenta General (vecino, año, mes, concepto, estado)
   const [chargeNeighborFilter, setChargeNeighborFilter] = useState("all");
+  const [chargeYearFilter, setChargeYearFilter] = useState("all");
+  const [chargeMonthFilter, setChargeMonthFilter] = useState("all");
+  const [chargeConceptFilter, setChargeConceptFilter] = useState("all");
+  const [chargeStatusFilter, setChargeStatusFilter] = useState("all");
 
   const loadData = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
@@ -260,6 +361,7 @@ export function TreasuryTab({
           titulo: feeTitle.trim(),
           tipo: feeType,
           monto,
+          periodo: feePeriod || todayIsoPeru().slice(0, 7),
           fecha_vencimiento: feeDueDate || null,
           created_by: currentUserId,
         })
@@ -275,6 +377,7 @@ export function TreasuryTab({
 
       setFeeTitle("");
       setFeeAmount("");
+      setFeePeriod(todayIsoPeru().slice(0, 7));
       setFeeDueDate("");
       setFeeProjectId("");
       setInfoMsg(
@@ -483,6 +586,24 @@ export function TreasuryTab({
     0
   );
 
+  const headerTitle =
+    effectiveViewMode === "member"
+      ? "Mi Estado de Cuenta"
+      : effectiveViewMode === "cuotas"
+      ? "Asignación de Cuotas por Periodo"
+      : effectiveViewMode === "multas"
+      ? "Configuración y Gestión de Multas por Inasistencia"
+      : "Estado de Cuenta General y Cobranzas";
+
+  const headerSubtitle =
+    effectiveViewMode === "member"
+      ? "Consulta únicamente tu propio Estado de Cuenta de cuotas y multas."
+      : effectiveViewMode === "cuotas"
+      ? "Crea o asigna a todos los vecinos vigentes el concepto y monto para cada periodo."
+      : effectiveViewMode === "multas"
+      ? "Propón y aprueba multas por inasistencia y administra los importes por tramos según acuerdos."
+      : "Filtra por vecino, año, mes y concepto para revisar totales, morosidad y registrar pagos.";
+
   return (
     <div className="space-y-6">
       {/* Encabezado */}
@@ -490,13 +611,9 @@ export function TreasuryTab({
         <div>
           <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
             <Wallet className="h-5 w-5 text-brand-700" />
-            Tesorería, Estado de Cuenta y Multas
+            {headerTitle}
           </h2>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Cada vecino consulta únicamente su propio Estado de Cuenta. Los
-            cobros son exclusivos de Tesorería; las multas las aprueba la
-            Presidenta.
-          </p>
+          <p className="mt-0.5 text-xs text-slate-500">{headerSubtitle}</p>
         </div>
         <button
           type="button"
@@ -535,7 +652,8 @@ export function TreasuryTab({
         </div>
       )}
 
-      {/* 1. Mi Estado de Cuenta (privado del usuario actual) */}
+      {/* 1. Mi Estado de Cuenta (personal del usuario actual) */}
+      {effectiveViewMode === "member" && (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
@@ -567,28 +685,46 @@ export function TreasuryTab({
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500">
-                  <th className="pb-2 font-semibold">Concepto</th>
-                  <th className="pb-2 font-semibold">Tipo</th>
-                  <th className="pb-2 font-semibold">Total</th>
-                  <th className="pb-2 font-semibold">Pagado</th>
-                  <th className="pb-2 font-semibold">Saldo</th>
+                  <th className="pb-2 pr-3 font-semibold">Concepto</th>
+                  <th className="whitespace-nowrap pb-2 pr-3 font-semibold">
+                    Periodo
+                  </th>
+                  <th className="whitespace-nowrap pb-2 pr-3 font-semibold">
+                    Fecha Concepto / Reunión
+                  </th>
+                  <th className="pb-2 pr-3 font-semibold">Tipo</th>
+                  <th className="pb-2 pr-3 font-semibold">Total</th>
+                  <th className="pb-2 pr-3 font-semibold">Pagado</th>
+                  <th className="pb-2 pr-3 font-semibold">Saldo</th>
                   <th className="pb-2 font-semibold">Estado</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {myStatement.map((row) => (
+                {myStatement.map((row) => {
+                  const refDate = row.fecha_referencia || row.created_at;
+                  return (
                   <tr key={row.charge_id}>
-                    <td className="py-2.5 font-medium text-slate-900">
+                    <td className="py-2.5 pr-3 font-medium text-slate-900">
                       {row.descripcion}
                     </td>
-                    <td className="py-2.5 capitalize text-slate-600">
+                    <td className="whitespace-nowrap py-2.5 pr-3">
+                      <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                        {refDate ? formatPeriodPE(refDate) : "—"}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap py-2.5 pr-3 text-slate-600">
+                      {refDate ? formatDateTimePE(refDate) : "—"}
+                    </td>
+                    <td className="py-2.5 pr-3 capitalize text-slate-600">
                       {row.tipo_origen}
                     </td>
-                    <td className="py-2.5">S/ {Number(row.monto_total).toFixed(2)}</td>
-                    <td className="py-2.5 text-emerald-700">
+                    <td className="whitespace-nowrap py-2.5 pr-3">
+                      S/ {Number(row.monto_total).toFixed(2)}
+                    </td>
+                    <td className="whitespace-nowrap py-2.5 pr-3 text-emerald-700">
                       S/ {Number(row.monto_pagado).toFixed(2)}
                     </td>
-                    <td className="py-2.5 font-bold text-slate-900">
+                    <td className="whitespace-nowrap py-2.5 pr-3 font-bold text-slate-900">
                       S/ {Number(row.saldo_pendiente).toFixed(2)}
                     </td>
                     <td className="py-2.5">
@@ -597,15 +733,17 @@ export function TreasuryTab({
                       </span>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
+      )}
 
-      {/* 2. Panel Directiva de Tesorería (Tesorera opera / Presidenta audita) */}
-      {canViewGroupTreasury && (
+      {/* 2. PÁGINA ASIGNACIÓN DE CUOTAS */}
+      {canViewGroupTreasury && effectiveViewMode === "cuotas" && (
         <>
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -626,7 +764,7 @@ export function TreasuryTab({
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <p className="text-xs font-semibold text-slate-500">
-                Conceptos de Cuota
+                Conceptos de Cuota Emitidos
               </p>
               <p className="mt-1 text-2xl font-bold text-slate-900">
                 {concepts.length}
@@ -636,27 +774,71 @@ export function TreasuryTab({
 
           {/* Formulario exclusivo Tesorera / Admin: crear cuota y asignar */}
           {canCollectPayments && (
-            <div className="grid gap-5 lg:grid-cols-2">
-              <form
-                onSubmit={handleCreateFeeAndAssign}
-                className="space-y-3 rounded-2xl border border-brand-200 bg-white p-5 shadow-sm"
-              >
-                <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                  <Plus className="h-4 w-4 text-brand-700" />
-                  Crear cuota y asignar a todos los vecinos
-                </h3>
-                <input
-                  required
-                  value={feeTitle}
-                  onChange={(e) => setFeeTitle(e.target.value)}
-                  placeholder="Ej. Cuota mensual Diciembre 2026 / Cuota Agua"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
-                <div className="grid grid-cols-2 gap-2">
+            <form
+              onSubmit={handleCreateFeeAndAssign}
+              className="space-y-3 rounded-2xl border border-brand-200 bg-white p-5 shadow-sm"
+            >
+              <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <Plus className="h-4 w-4 text-brand-700" />
+                Crear cuota y asignar a todos los vecinos
+              </h3>
+              <p className="text-xs text-slate-500">
+                Selecciona un concepto de Creación de Conceptos (opcional) o ingresa una cuota libre e indica el periodo/fecha para asignar la deuda solo a los vecinos vigentes en esa fecha.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-12">
+                <div className="lg:col-span-4">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Vincular a concepto guardado
+                  </label>
+                  <select
+                    value={feeProjectId}
+                    onChange={(e) => {
+                      const selectedId = e.target.value;
+                      setFeeProjectId(selectedId);
+                      if (selectedId) {
+                        const pr = projects.find((item) => item.project_id === selectedId);
+                        if (pr) {
+                          setFeeTitle(pr.titulo);
+                          setFeeType("cuota_proyecto");
+                          if (Number(pr.costo_servicio) > 0) {
+                            setFeeAmount(String(Number(pr.costo_servicio)));
+                          }
+                        }
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  >
+                    <option value="">Sin concepto vinculado (cuota libre)</option>
+                    {projects.map((pr) => (
+                      <option key={pr.project_id} value={pr.project_id}>
+                        Concepto: {pr.titulo}
+                        {Number(pr.costo_servicio) > 0
+                          ? ` (S/ ${Number(pr.costo_servicio).toFixed(2)})`
+                          : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="lg:col-span-4">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Descripción / Periodo de la cuota *
+                  </label>
+                  <input
+                    required
+                    value={feeTitle}
+                    onChange={(e) => setFeeTitle(e.target.value)}
+                    placeholder="Ej. Cuota mensual Diciembre 2026 / Agua"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="lg:col-span-2">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Tipo
+                  </label>
                   <select
                     value={feeType}
                     onChange={(e) => setFeeType(e.target.value as FeeConceptType)}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                   >
                     <option value="cuota_ordinaria">Cuota ordinaria</option>
                     <option value="cuota_extraordinaria">
@@ -664,6 +846,11 @@ export function TreasuryTab({
                     </option>
                     <option value="cuota_proyecto">Cuota por concepto</option>
                   </select>
+                </div>
+                <div className="lg:col-span-2">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Monto (S/) *
+                  </label>
                   <input
                     required
                     type="number"
@@ -671,118 +858,133 @@ export function TreasuryTab({
                     step="0.01"
                     value={feeAmount}
                     onChange={(e) => setFeeAmount(e.target.value)}
-                    placeholder="Monto (S/)"
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    placeholder="0.00"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="lg:col-span-3">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Periodo *
+                  </label>
+                  <input
+                    required
+                    type="month"
+                    value={feePeriod}
+                    onChange={(e) => setFeePeriod(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="lg:col-span-3">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Fecha de vencimiento
+                  </label>
                   <input
                     type="date"
                     value={feeDueDate}
                     onChange={(e) => setFeeDueDate(e.target.value)}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                   />
-                  <select
-                    value={feeProjectId}
-                    onChange={(e) => setFeeProjectId(e.target.value)}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                </div>
+                <div className="lg:col-span-3">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Fecha de creación (automática)
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    disabled
+                    value={formatDateOnlyPE(todayIsoPeru())}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-xs font-medium text-slate-600"
+                  />
+                </div>
+                <div className="flex items-end lg:col-span-3">
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="w-full rounded-xl bg-brand-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-brand-900 disabled:opacity-50"
                   >
-                    <option value="">Sin concepto vinculado</option>
-                    {projects.map((pr) => (
-                      <option key={pr.project_id} value={pr.project_id}>
-                        Concepto: {pr.titulo}
-                      </option>
-                    ))}
-                  </select>
+                    Crear cuota y generar cargos
+                  </button>
                 </div>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="w-full rounded-xl bg-brand-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-brand-900 disabled:opacity-50"
-                >
-                  Crear cuota y generar cargos
-                </button>
-              </form>
-
-              <form
-                onSubmit={handleProposeFines}
-                className="space-y-3 rounded-2xl border border-amber-200 bg-white p-5 shadow-sm"
-              >
-                <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                  <Gavel className="h-4 w-4 text-amber-700" />
-                  Proponer multas por inasistencia (Tesorera → Presidenta)
-                </h3>
-                <select
-                  required
-                  value={fineMeetingId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setFineMeetingId(id);
-                    const mtg = meetings.find((m) => m.id === id);
-                    if (mtg) {
-                      const dIso = new Date(mtg.fecha)
-                        .toLocaleDateString("en-CA", {
-                          timeZone: "America/Lima",
-                        });
-                      const rate = findRateForDate(fineSchedules, dIso);
-                      if (rate) {
-                        setFineDirigenteAmount(String(rate.monto_dirigente));
-                        setFineAmount(String(rate.monto_vecino));
-                      }
-                    }
-                  }}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                >
-                  <option value="">Selecciona una reunión…</option>
-                  {meetings.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.titulo} ({m.estado})
-                    </option>
-                  ))}
-                </select>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <label className="block text-[11px] font-semibold text-slate-600">
-                    Multa Dirigente (S/)
-                    <input
-                      required
-                      type="number"
-                      min="1"
-                      step="0.01"
-                      value={fineDirigenteAmount}
-                      onChange={(e) => setFineDirigenteAmount(e.target.value)}
-                      placeholder="50"
-                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
-                    />
-                  </label>
-                  <label className="block text-[11px] font-semibold text-slate-600">
-                    Multa Vecino (S/)
-                    <input
-                      required
-                      type="number"
-                      min="1"
-                      step="0.01"
-                      value={fineAmount}
-                      onChange={(e) => setFineAmount(e.target.value)}
-                      placeholder="30"
-                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
-                    />
-                  </label>
-                </div>
-                <button
-                  type="submit"
-                  disabled={saving || !fineMeetingId}
-                  className="w-full rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
-                >
-                  Generar multas propuestas para aprobación
-                </button>
-              </form>
-            </div>
+              </div>
+            </form>
           )}
 
-          {/* Tarifario Histórico de Multas por Acuerdos de Junta de Vecinos */}
+          {/* Historial de Cuotas Emitidas por Periodo */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <h3 className="text-sm font-bold text-slate-900">
-              Tarifario Histórico de Multas por Acuerdos ({fineSchedules.length})
+              Cuotas Asignadas por Periodo ({concepts.length})
+            </h3>
+            {concepts.length === 0 ? (
+              <p className="mt-2 text-xs text-slate-500">
+                Aún no se han emitido cuotas para los vecinos.
+              </p>
+            ) : (
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500">
+                      <th className="pb-2 pr-3 font-semibold">Concepto / Cuota</th>
+                      <th className="pb-2 pr-3 font-semibold">Tipo</th>
+                      <th className="pb-2 pr-3 font-semibold">Periodo</th>
+                      <th className="pb-2 pr-3 font-semibold">Vencimiento</th>
+                      <th className="pb-2 pr-3 font-semibold">Creación</th>
+                      <th className="pb-2 text-right font-semibold">Monto (S/)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {concepts.map((fc) => {
+                      const periodSource =
+                        fc.periodo || fc.fecha_vencimiento || fc.created_at;
+                      const createdDateOnly = getIsoDateOnlyPE(fc.created_at);
+                      return (
+                        <tr key={fc.id}>
+                          <td className="py-2 pr-3 font-semibold text-slate-900">
+                            {fc.titulo}
+                          </td>
+                          <td className="py-2 pr-3 text-slate-600">
+                            {fc.tipo === "cuota_ordinaria"
+                              ? "Cuota ordinaria"
+                              : fc.tipo === "cuota_extraordinaria"
+                              ? "Cuota extraordinaria"
+                              : "Cuota por concepto"}
+                          </td>
+                          <td className="whitespace-nowrap py-2 pr-3">
+                            <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                              {formatPeriodPE(periodSource)}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap py-2 pr-3 text-slate-600">
+                            {fc.fecha_vencimiento
+                              ? formatDateOnlyPE(fc.fecha_vencimiento)
+                              : "—"}
+                          </td>
+                          <td className="whitespace-nowrap py-2 pr-3 text-slate-500">
+                            {createdDateOnly
+                              ? formatDateOnlyPE(createdDateOnly)
+                              : "—"}
+                          </td>
+                          <td className="whitespace-nowrap py-2 text-right font-bold text-slate-900">
+                            S/ {Number(fc.monto).toFixed(2)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* 3. PÁGINA CONFIGURACIÓN Y GESTIÓN DE MULTAS */}
+      {canViewGroupTreasury && effectiveViewMode === "multas" && (
+        <>
+          {/* Parte superior: Configuración y listado de importes por tramos */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h3 className="text-sm font-bold text-slate-900">
+              Configuración de Importes por Tramos — Tarifario Histórico ({fineSchedules.length})
             </h3>
             <p className="mt-0.5 text-xs text-slate-500">
               Parametriza los montos por tramos de fecha según acuerdos de la
@@ -934,83 +1136,89 @@ export function TreasuryTab({
               </div>
             )}
           </div>
+        </>
+      )}
 
-          {/* Bandeja de Multas por Inasistencia */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h3 className="text-sm font-bold text-slate-900">
-              Multas por Inasistencia ({fines.length})
-            </h3>
-            {fines.length === 0 ? (
-              <p className="mt-2 text-xs text-slate-500">
-                No hay multas registradas todavía.
-              </p>
-            ) : (
-              <div className="mt-3 divide-y divide-slate-100">
-                {fines.map((f) => (
-                  <div
-                    key={f.id}
-                    className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
-                  >
-                    <div>
-                      <p className="font-semibold text-slate-900">
-                        {resolvePersonName(f.user_id, f.roster_id)} · S/{" "}
-                        {Number(f.monto).toFixed(2)}
-                      </p>
-                      <p className="text-slate-500">
-                        {f.motivo}
-                        {(() => {
-                          const mtg = meetings.find((m) => m.id === f.meeting_id);
-                          return mtg
-                            ? ` · Fecha reunión: ${formatDateTimePE(mtg.fecha)}`
-                            : "";
-                        })()}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold capitalize">
-                        {f.estado}
-                      </span>
-                      {canApproveFines && f.estado === "propuesta" && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleReviewFine(f.id, "aprobada")}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            Aprobar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleReviewFine(f.id, "exonerada")}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            <XCircle className="h-3.5 w-3.5" />
-                            Exonerar
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+      {/* 4. PÁGINA ESTADO DE CUENTA GENERAL (con filtros Vecino, Año, Mes, Concepto + Indicadores + Totales) */}
+      {canViewGroupTreasury && effectiveViewMode === "estado_cuenta" && (() => {
+            const getChargeRefIso = (c: MemberChargeRow) => {
+              const fineMatch = c.fine_id
+                ? fines.find((f) => f.id === c.fine_id)
+                : undefined;
+              const mtgMatch = fineMatch
+                ? meetings.find((m) => m.id === fineMatch.meeting_id)
+                : undefined;
+              if (mtgMatch?.fecha) return mtgMatch.fecha;
+              const fcMatch = c.fee_concept_id
+                ? concepts.find((fc) => fc.id === c.fee_concept_id)
+                : undefined;
+              return (
+                fcMatch?.periodo ||
+                c.fecha_vencimiento ||
+                fcMatch?.fecha_vencimiento ||
+                c.created_at
+              );
+            };
 
-          {/* Control de Cobranza, Morosidad y Estado de Cuenta por Vecino */}
-          {(() => {
             const uniqueNeighbors = Array.from(
               new Set(charges.map((c) => resolvePersonName(c.user_id, c.roster_id)))
             ).sort((a, b) => a.localeCompare(b));
 
-            const visibleCharges =
-              chargeNeighborFilter === "all"
-                ? charges
-                : charges.filter(
-                    (c) =>
-                      resolvePersonName(c.user_id, c.roster_id) ===
-                      chargeNeighborFilter
-                  );
+            const uniqueYears = Array.from(
+              new Set(
+                charges
+                  .map((c) => getYearMonthPE(getChargeRefIso(c)).year)
+                  .filter(Boolean)
+              )
+            ).sort((a, b) => b.localeCompare(a));
+
+            const getChargeConceptLabel = (c: MemberChargeRow) =>
+              c.tipo_origen === "multa"
+                ? "Multas por Inasistencia"
+                : c.descripcion;
+
+            const uniqueConcepts = Array.from(
+              new Set(charges.map(getChargeConceptLabel).filter(Boolean))
+            ).sort((a, b) => a.localeCompare(b));
+
+            const visibleCharges = charges.filter((c) => {
+              if (
+                chargeNeighborFilter !== "all" &&
+                resolvePersonName(c.user_id, c.roster_id) !== chargeNeighborFilter
+              ) {
+                return false;
+              }
+              const ym = getYearMonthPE(getChargeRefIso(c));
+              if (chargeYearFilter !== "all" && ym.year !== chargeYearFilter) {
+                return false;
+              }
+              if (chargeMonthFilter !== "all" && ym.month !== chargeMonthFilter) {
+                return false;
+              }
+              if (
+                chargeConceptFilter !== "all" &&
+                getChargeConceptLabel(c) !== chargeConceptFilter
+              ) {
+                return false;
+              }
+              if (
+                chargeStatusFilter !== "all" &&
+                c.estado !== chargeStatusFilter
+              ) {
+                return false;
+              }
+              return true;
+            });
+
+            const filteredEmitido = visibleCharges.reduce(
+              (acc, c) => acc + Number(c.monto_total || 0),
+              0
+            );
+            const filteredPagado = visibleCharges.reduce(
+              (acc, c) => acc + Number(c.monto_pagado || 0),
+              0
+            );
+            const filteredSaldo = Math.max(0, filteredEmitido - filteredPagado);
 
             const handleExportCharges = (mode: "pdf" | "excel") => {
               if (visibleCharges.length === 0) return;
@@ -1040,7 +1248,7 @@ export function TreasuryTab({
               const isSingle = chargeNeighborFilter !== "all";
               const title = isSingle
                 ? `Estado de Cuenta — ${chargeNeighborFilter}`
-                : "Control de Cuotas, Multas y Morosidad";
+                : "Estado de Cuenta General de Vecinos";
 
               if (mode === "excel") {
                 exportStatementToExcel({
@@ -1048,7 +1256,7 @@ export function TreasuryTab({
                   rows,
                   fileNamePrefix: isSingle
                     ? `Estado_Cuenta_${chargeNeighborFilter}`
-                    : "Control_Cuotas_Morosidad",
+                    : "Estado_Cuenta_General",
                 });
               } else {
                 printStatementPdf({
@@ -1060,17 +1268,91 @@ export function TreasuryTab({
             };
 
             return (
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Control de Cuotas y Morosidad ({visibleCharges.length})
-                  </h3>
-                  <div className="flex flex-wrap items-center gap-2">
+              <div className="space-y-4">
+                {/* Indicadores superiores sobre el filtro actual */}
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <p className="text-xs font-semibold text-slate-500">
+                      Total Generado (Filtro)
+                    </p>
+                    <p className="mt-1 text-2xl font-bold text-slate-900">
+                      S/ {filteredEmitido.toFixed(2)}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <p className="text-xs font-semibold text-slate-500">
+                      Total Recaudado (Filtro)
+                    </p>
+                    <p className="mt-1 text-2xl font-bold text-emerald-700">
+                      S/ {filteredPagado.toFixed(2)}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <p className="text-xs font-semibold text-slate-500">
+                      Por Cobrar / Saldo (Filtro)
+                    </p>
+                    <p className="mt-1 text-2xl font-bold text-red-700">
+                      S/ {filteredSaldo.toFixed(2)}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <p className="text-xs font-semibold text-slate-500">
+                      Cargos Mostrados
+                    </p>
+                    <p className="mt-1 text-2xl font-bold text-brand-800">
+                      {visibleCharges.length}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Tabla con filtros por Vecino, Año, Mes, Concepto y Estado */}
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Estado de Cuenta General ({visibleCharges.length})
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChargeNeighborFilter("all");
+                          setChargeYearFilter("all");
+                          setChargeMonthFilter("all");
+                          setChargeConceptFilter("all");
+                          setChargeStatusFilter("all");
+                        }}
+                        className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Limpiar filtros
+                      </button>
+                      <button
+                        type="button"
+                        disabled={visibleCharges.length === 0}
+                        onClick={() => handleExportCharges("pdf")}
+                        className="inline-flex items-center gap-1 rounded-xl bg-brand-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-900 disabled:opacity-50"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        PDF / Imprimir
+                      </button>
+                      <button
+                        type="button"
+                        disabled={visibleCharges.length === 0}
+                        onClick={() => handleExportCharges("excel")}
+                        className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                      >
+                        <FileSpreadsheet className="h-3.5 w-3.5" />
+                        Excel
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Barra de filtros */}
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
                     <select
-                      aria-label="Filtrar estado de cuenta por vecino"
+                      aria-label="Filtrar por vecino"
                       value={chargeNeighborFilter}
                       onChange={(e) => setChargeNeighborFilter(e.target.value)}
-                      className="max-w-xs rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-brand-600"
+                      className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
                     >
                       <option value="all">
                         Todos los vecinos ({uniqueNeighbors.length})
@@ -1081,90 +1363,168 @@ export function TreasuryTab({
                         </option>
                       ))}
                     </select>
-                    <button
-                      type="button"
-                      disabled={visibleCharges.length === 0}
-                      onClick={() => handleExportCharges("pdf")}
-                      className="inline-flex items-center gap-1 rounded-xl bg-brand-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-900 disabled:opacity-50"
+
+                    <select
+                      aria-label="Filtrar por año"
+                      value={chargeYearFilter}
+                      onChange={(e) => setChargeYearFilter(e.target.value)}
+                      className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
                     >
-                      <Printer className="h-3.5 w-3.5" />
-                      PDF / Imprimir
-                    </button>
-                    <button
-                      type="button"
-                      disabled={visibleCharges.length === 0}
-                      onClick={() => handleExportCharges("excel")}
-                      className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                      <option value="all">Todos los años</option>
+                      {uniqueYears.map((yr) => (
+                        <option key={yr} value={yr}>
+                          Año {yr}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      aria-label="Filtrar por mes"
+                      value={chargeMonthFilter}
+                      onChange={(e) => setChargeMonthFilter(e.target.value)}
+                      className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
                     >
-                      <FileSpreadsheet className="h-3.5 w-3.5" />
-                      Excel
-                    </button>
+                      <option value="all">Todos los meses</option>
+                      {Object.entries(MONTH_NAMES_PE).map(([num, label]) => (
+                        <option key={num} value={num}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      aria-label="Filtrar por concepto"
+                      value={chargeConceptFilter}
+                      onChange={(e) => setChargeConceptFilter(e.target.value)}
+                      className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
+                    >
+                      <option value="all">
+                        Todos los conceptos ({uniqueConcepts.length})
+                      </option>
+                      {uniqueConcepts.map((desc) => (
+                        <option key={desc} value={desc}>
+                          {desc}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      aria-label="Filtrar por estado"
+                      value={chargeStatusFilter}
+                      onChange={(e) => setChargeStatusFilter(e.target.value)}
+                      className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
+                    >
+                      <option value="all">Todos los estados</option>
+                      <option value="pendiente">Pendiente</option>
+                      <option value="parcial">Parcial</option>
+                      <option value="pagado">Pagado</option>
+                    </select>
                   </div>
+
+                  {visibleCharges.length === 0 ? (
+                    <p className="mt-4 text-xs text-slate-500">
+                      No hay cargos que coincidan con los filtros seleccionados.
+                    </p>
+                  ) : (
+                    <div className="mt-4 overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-500">
+                            <th className="pb-2 pr-3 font-semibold">Vecino</th>
+                            <th className="pb-2 pr-3 font-semibold">Concepto</th>
+                            <th className="pb-2 pr-3 font-semibold">Periodo</th>
+                            <th className="pb-2 pr-3 font-semibold">Vencimiento</th>
+                            <th className="pb-2 pr-3 font-semibold">Monto</th>
+                            <th className="pb-2 pr-3 font-semibold">Pagado</th>
+                            <th className="pb-2 pr-3 font-semibold">Saldo</th>
+                            <th className="pb-2 pr-3 font-semibold">Estado</th>
+                            {canCollectPayments && (
+                              <th className="pb-2 text-right font-semibold">
+                                Acción
+                              </th>
+                            )}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {visibleCharges.map((c) => {
+                            const refIso = getChargeRefIso(c);
+                            const total = Number(c.monto_total || 0);
+                            const pagado = Number(c.monto_pagado || 0);
+                            const saldo = Math.max(0, total - pagado);
+                            return (
+                              <tr key={c.id}>
+                                <td className="py-2 pr-3 font-semibold text-slate-900">
+                                  {resolvePersonName(c.user_id, c.roster_id)}
+                                </td>
+                                <td className="py-2 pr-3 text-slate-600">
+                                  {c.descripcion}
+                                </td>
+                                <td className="whitespace-nowrap py-2 pr-3">
+                                  <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                                    {formatPeriodPE(refIso)}
+                                  </span>
+                                </td>
+                                <td className="whitespace-nowrap py-2 pr-3 text-slate-500">
+                                  {c.fecha_vencimiento
+                                    ? formatDateOnlyPE(c.fecha_vencimiento)
+                                    : "—"}
+                                </td>
+                                <td className="whitespace-nowrap py-2 pr-3">
+                                  S/ {total.toFixed(2)}
+                                </td>
+                                <td className="whitespace-nowrap py-2 pr-3 text-emerald-700">
+                                  S/ {pagado.toFixed(2)}
+                                </td>
+                                <td className="whitespace-nowrap py-2 pr-3 font-bold text-slate-900">
+                                  S/ {saldo.toFixed(2)}
+                                </td>
+                                <td className="whitespace-nowrap py-2 pr-3">
+                                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold capitalize">
+                                    {c.estado}
+                                  </span>
+                                </td>
+                                {canCollectPayments && (
+                                  <td className="whitespace-nowrap py-2 text-right">
+                                    {c.estado !== "pagado" &&
+                                      c.estado !== "exonerado" && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRegisterPayment(c)}
+                                          className="whitespace-nowrap rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                                        >
+                                          Registrar pago
+                                        </button>
+                                      )}
+                                  </td>
+                                )}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                        <tfoot>
+                          <tr className="border-t-2 border-slate-300 bg-slate-50 font-bold text-slate-900">
+                            <td colSpan={4} className="py-2.5 pr-3 text-right">
+                              TOTALES ({visibleCharges.length} cargos):
+                            </td>
+                            <td className="whitespace-nowrap py-2.5 pr-3">
+                              S/ {filteredEmitido.toFixed(2)}
+                            </td>
+                            <td className="whitespace-nowrap py-2.5 pr-3 text-emerald-700">
+                              S/ {filteredPagado.toFixed(2)}
+                            </td>
+                            <td className="whitespace-nowrap py-2.5 pr-3 text-red-700">
+                              S/ {filteredSaldo.toFixed(2)}
+                            </td>
+                            <td colSpan={canCollectPayments ? 2 : 1} />
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  )}
                 </div>
-                {visibleCharges.length === 0 ? (
-                  <p className="mt-2 text-xs text-slate-500">
-                    Aún no se han generado cargos de cuotas.
-                  </p>
-                ) : (
-                  <div className="mt-3 overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-slate-200 text-slate-500">
-                          <th className="pb-2 font-semibold">Vecino</th>
-                          <th className="pb-2 font-semibold">Concepto</th>
-                          <th className="pb-2 font-semibold">Monto</th>
-                          <th className="pb-2 font-semibold">Pagado</th>
-                          <th className="pb-2 font-semibold">Estado</th>
-                          {canCollectPayments && (
-                            <th className="pb-2 text-right font-semibold">
-                              Acción
-                            </th>
-                          )}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {visibleCharges.map((c) => (
-                          <tr key={c.id}>
-                            <td className="py-2 font-semibold text-slate-900">
-                          {resolvePersonName(c.user_id, c.roster_id)}
-                        </td>
-                        <td className="py-2 text-slate-600">{c.descripcion}</td>
-                        <td className="whitespace-nowrap py-2 pr-3">
-                          S/ {Number(c.monto_total).toFixed(2)}
-                        </td>
-                        <td className="whitespace-nowrap py-2 pr-3 text-emerald-700">
-                          S/ {Number(c.monto_pagado).toFixed(2)}
-                        </td>
-                        <td className="whitespace-nowrap py-2 pr-3">
-                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold capitalize">
-                            {c.estado}
-                          </span>
-                        </td>
-                        {canCollectPayments && (
-                          <td className="whitespace-nowrap py-2 text-right">
-                            {c.estado !== "pagado" &&
-                              c.estado !== "exonerado" && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleRegisterPayment(c)}
-                                  className="whitespace-nowrap rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
-                                >
-                                  Registrar pago
-                                </button>
-                              )}
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
               </div>
-            )}
-          </div>
             );
           })()}
-        </>
-      )}
     </div>
   );
 }

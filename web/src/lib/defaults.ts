@@ -12,8 +12,14 @@ export const DEFAULT_EMERGENCY_PHONES: EmergencyPhone[] = [
     tipo: "emergencia",
   },
   {
-    nombre: "Serenazgo Municipal",
-    numero: "+51 01 000 0000",
+    nombre: "Central de Serenazgo — Carabayllo",
+    numero: "(01) 717-0500",
+    detalle: "Opción 1 / Anexo 1",
+    tipo: "serenazgo",
+  },
+  {
+    nombre: "Celular de Serenazgo — Carabayllo",
+    numero: "967 747 646",
     tipo: "serenazgo",
   },
   {

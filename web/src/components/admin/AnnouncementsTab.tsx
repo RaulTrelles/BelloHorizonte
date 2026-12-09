@@ -14,12 +14,17 @@ import {
   FileText,
 } from "lucide-react";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
-import type { AnnouncementPriority, AnnouncementRow } from "@/types/database";
+import type {
+  AnnouncementPriority,
+  AnnouncementRow,
+  MemberRole,
+} from "@/types/database";
 import { formatDateTimePE } from "@/lib/format";
 
 interface AnnouncementsTabProps {
   groupId: string;
   currentUserId: string;
+  currentRole: MemberRole;
 }
 
 const PRIORITY_BADGE: Record<AnnouncementPriority, string> = {
@@ -31,7 +36,16 @@ const PRIORITY_BADGE: Record<AnnouncementPriority, string> = {
 export function AnnouncementsTab({
   groupId,
   currentUserId,
+  currentRole,
 }: AnnouncementsTabProps) {
+  const canManageAnnouncements =
+    currentRole === "admin" ||
+    currentRole === "presidente" ||
+    currentRole === "secretario" ||
+    currentRole === "tesorero" ||
+    currentRole === "fiscal" ||
+    currentRole === "vocal";
+
   const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -39,7 +53,6 @@ export function AnnouncementsTab({
   const [titulo, setTitulo] = useState("");
   const [contenido, setContenido] = useState("");
   const [prioridad, setPrioridad] = useState<AnnouncementPriority>("normal");
-  const [publicado, setPublicado] = useState(true);
   const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const [creating, setCreating] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -133,7 +146,7 @@ export function AnnouncementsTab({
         titulo: titulo.trim(),
         contenido: contenido.trim(),
         prioridad,
-        publicado,
+        publicado: true,
         published_at: new Date().toISOString(),
         adjunto_url: adjuntoUrl,
         adjunto_tipo: adjuntoTipo,
@@ -145,7 +158,6 @@ export function AnnouncementsTab({
       setTitulo("");
       setContenido("");
       setPrioridad("normal");
-      setPublicado(true);
       setAttachmentFile(null);
       await loadAnnouncements();
     } catch (err) {
@@ -222,7 +234,8 @@ export function AnnouncementsTab({
 
   return (
     <div className="space-y-6">
-      {/* Formulario de nuevo comunicado */}
+      {/* Formulario de nuevo comunicado (solo Directiva / Admin) */}
+      {canManageAnnouncements && (
       <form
         onSubmit={handleCreate}
         className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
@@ -322,15 +335,10 @@ export function AnnouncementsTab({
         </div>
 
         <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <label className="inline-flex items-center gap-2 text-sm text-slate-700">
-            <input
-              type="checkbox"
-              checked={publicado}
-              onChange={(e) => setPublicado(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-brand-700 focus:ring-brand-500"
-            />
-            Publicar inmediatamente en el portal público
-          </label>
+          <p className="text-xs text-slate-500">
+            Solo visible para vecinos activos con sesión iniciada en la
+            asociación.
+          </p>
 
           <button
             type="submit"
@@ -345,12 +353,13 @@ export function AnnouncementsTab({
             ) : (
               <>
                 <Plus className="h-4 w-4" />
-                Crear comunicado
+                Publicar para vecinos
               </>
             )}
           </button>
         </div>
       </form>
+      )}
 
       {errorMsg && (
         <div
@@ -443,6 +452,7 @@ export function AnnouncementsTab({
                     )}
                   </div>
 
+                  {canManageAnnouncements && (
                   <div className="flex shrink-0 items-center gap-2">
                     <button
                       type="button"
@@ -457,7 +467,7 @@ export function AnnouncementsTab({
                       ) : (
                         <Eye className="h-3.5 w-3.5" />
                       )}
-                      {item.publicado ? "Ocultar" : "Publicar"}
+                      {item.publicado ? "Ocultar" : "Mostrar"}
                     </button>
 
                     <button
@@ -470,6 +480,7 @@ export function AnnouncementsTab({
                       Eliminar
                     </button>
                   </div>
+                  )}
                 </div>
               );
             })}

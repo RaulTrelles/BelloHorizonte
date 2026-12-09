@@ -19,7 +19,9 @@ import {
   generateMeetingMinute,
   generateOfficialMinutePdf,
   getGroupMeetings,
+  getGroupMeetingsOverview,
   getMeetingDetails,
+  getMeetingRosterAttendance,
   getPublicMinutePdfUrl,
   isMinuteFullyApproved,
   purgeMeetingAudio,
@@ -32,7 +34,9 @@ import {
 import type {
   AttendanceResponse,
   MeetingDetailsBundle,
+  MeetingOverviewCountRecord,
   MeetingRecord,
+  MeetingRosterAttendanceEntry,
   MembershipWithGroup,
   MinuteStatus,
   OfficialMinutePdfResult,
@@ -82,8 +86,51 @@ function minuteStatusLabel(status: MinuteStatus): string {
     case 'aprobada':
       return 'APROBADA';
     case 'asentada_en_libro':
-      return 'ASENTADA EN LIBRO';
+      return 'ASENTADA';
+    default:
+      return String(status).toUpperCase();
   }
+}
+
+interface ParsedAgreement {
+  acuerdo: string;
+  responsable: string;
+  plazo: string;
+}
+
+function parseMeetingAgreements(contenido: string): ParsedAgreement[] {
+  const acuerdos: ParsedAgreement[] = [];
+  if (!contenido || !contenido.trim()) return acuerdos;
+  const lines = contenido.split(/\r?\n/);
+  let inAcuerdos = false;
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (/^#{1,4}\s*(acuerdos|resoluciones|decisiones)/i.test(line)) {
+      inAcuerdos = true;
+      continue;
+    }
+    if (/^#{1,4}\s*/.test(line)) {
+      inAcuerdos = false;
+      continue;
+    }
+    if (!inAcuerdos || !line) continue;
+    if (line.startsWith('|') && line.endsWith('|')) {
+      const cells = line.slice(1, -1).split('|').map((c) => c.trim());
+      if (cells.length >= 1 && cells[0] && !/^[-:\s]+$/.test(cells[0]) && !/^acuerdo$/i.test(cells[0])) {
+        acuerdos.push({
+          acuerdo: cells[0],
+          responsable: cells[1] || 'Directiva',
+          plazo: cells[2] || 'Por definir',
+        });
+      }
+      continue;
+    }
+    const clean = line.replace(/^[-*•\d.)]+\s*/, '').trim();
+    if (clean) {
+      acuerdos.push({ acuerdo: clean, responsable: 'Directiva', plazo: 'Por definir' });
+    }
+  }
+  return acuerdos;
 }
 
 function recordingStatusLabel(status: RecordingStatus): string {
@@ -112,6 +159,9 @@ export function MeetingsScreen({
   const isBoard = canManageMeetings(membership.rol);
 
   const [meetings, setMeetings] = useState<MeetingRecord[]>([]);
+  const [overviewByMeetingId, setOverviewByMeetingId] = useState<
+    Record<string, MeetingOverviewCountRecord>
+  >({});
   const [loadingList, setLoadingList] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -121,6 +171,9 @@ export function MeetingsScreen({
     initialMeetingId ?? null
   );
   const [details, setDetails] = useState<MeetingDetailsBundle | null>(null);
+  const [rosterAttendance, setRosterAttendance] = useState<
+    MeetingRosterAttendanceEntry[]
+  >([]);
   const [loadingDetails, setLoadingDetails] = useState<boolean>(false);
   const [busyAction, setBusyAction] = useState<boolean>(false);
 
@@ -128,6 +181,7 @@ export function MeetingsScreen({
   const [editingMinute, setEditingMinute] = useState<boolean>(false);
   const [minuteDraftText, setMinuteDraftText] = useState<string>('');
   const [latestPdfResult, setLatestPdfResult] = useState<OfficialMinutePdfResult | null>(null);
+  const [showRecordingBlocks, setShowRecordingBlocks] = useState<boolean>(false);
 
   // Modal crear reunión (solo directiva)
   const [createModalVisible, setCreateModalVisible] = useState<boolean>(false);
@@ -144,8 +198,16 @@ export function MeetingsScreen({
       }
       setErrorMsg(null);
       try {
-        const list = await getGroupMeetings(membership.group_id, 30);
+        const [list, overview] = await Promise.all([
+          getGroupMeetings(membership.group_id, 30),
+          getGroupMeetingsOverview(membership.group_id).catch(() => []),
+        ]);
         setMeetings(list);
+        const ovMap: Record<string, MeetingOverviewCountRecord> = {};
+        for (const item of overview) {
+          ovMap[item.meeting_id] = item;
+        }
+        setOverviewByMeetingId(ovMap);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : 'No se pudieron cargar las reuniones.');
       } finally {
@@ -161,8 +223,12 @@ export function MeetingsScreen({
       setLoadingDetails(true);
       setErrorMsg(null);
       try {
-        const bundle = await getMeetingDetails(meetingId, membership.group_id);
+        const [bundle, rosterAtt] = await Promise.all([
+          getMeetingDetails(meetingId, membership.group_id),
+          getMeetingRosterAttendance(meetingId).catch(() => []),
+        ]);
         setDetails(bundle);
+        setRosterAttendance(rosterAtt);
         setMinuteDraftText(bundle.minute?.contenido ?? '');
       } catch (err) {
         setErrorMsg(
@@ -490,71 +556,117 @@ export function MeetingsScreen({
                 <Text style={styles.metaText}>{formatDateTime(details.meeting.fecha)}</Text>
               </View>
               <Text style={styles.detailTitle}>{details.meeting.titulo}</Text>
-              {details.meeting.lugar && (
+              {Boolean(details.meeting.lugar) && (
                 <Text style={styles.metaText}>📍 {details.meeting.lugar}</Text>
               )}
-              {details.meeting.agenda && (
+              {Boolean(details.meeting.agenda) && (
                 <Text style={styles.bodyText}>Agenda: {details.meeting.agenda}</Text>
               )}
             </View>
 
-            {/* Asistencia (todos los miembros activos) */}
+            {/* Asistencia (resumen real del padrón + confirmación personal) */}
             <View style={styles.card}>
               <Text style={styles.cardTitle}>
-                Asistencia ({attendeesYes.length} confirmados)
+                Asistencia de la Reunión
               </Text>
-              <View style={styles.rowGap}>
-                <Pressable
-                  style={[
-                    styles.attendBtn,
-                    myAttendance?.respuesta === 'asistire' && styles.attendBtnYesActive,
-                  ]}
-                  disabled={busyAction}
-                  onPress={() => handleAttendance('asistire')}
-                >
-                  <Text
-                    style={[
-                      styles.attendBtnText,
-                      myAttendance?.respuesta === 'asistire' && styles.attendBtnTextLight,
-                    ]}
-                  >
-                    ✓ Asistiré
-                  </Text>
-                </Pressable>
-                <Pressable
-                  style={[
-                    styles.attendBtn,
-                    myAttendance?.respuesta === 'no_asistire' && styles.attendBtnNoActive,
-                  ]}
-                  disabled={busyAction}
-                  onPress={() => handleAttendance('no_asistire')}
-                >
-                  <Text
-                    style={[
-                      styles.attendBtnText,
-                      myAttendance?.respuesta === 'no_asistire' && styles.attendBtnTextLight,
-                    ]}
-                  >
-                    ✕ No asistiré
-                  </Text>
-                </Pressable>
-              </View>
-              {attendeesYes.length > 0 && (
-                <Text style={styles.metaText}>
-                  Confirmados: {attendeesYes.map((a) => a.userName).join(', ')}
-                </Text>
-              )}
+              {(() => {
+                const safeRoster = Array.isArray(rosterAttendance) ? rosterAttendance : [];
+                const asistieron = safeRoster.filter(
+                  (r) => r?.estado_asistencia === 'asistio'
+                );
+                const justificaron = safeRoster.filter(
+                  (r) => r?.estado_asistencia === 'falta_justificada'
+                );
+                const faltaron = safeRoster.filter(
+                  (r) => r?.estado_asistencia === 'falta_injustificada'
+                );
+                const pendientes = safeRoster.filter(
+                  (r) => r?.estado_asistencia === 'pendiente'
+                );
+                return (
+                  <>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                      <View style={{ backgroundColor: '#DCFCE7', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}>
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: '#166534' }}>
+                          Asistieron: {asistieron.length}
+                        </Text>
+                      </View>
+                      <View style={{ backgroundColor: '#FEF3C7', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}>
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: '#92400E' }}>
+                          Justificaron: {justificaron.length}
+                        </Text>
+                      </View>
+                      <View style={{ backgroundColor: '#FEE2E2', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}>
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: '#991B1B' }}>
+                          Faltaron: {faltaron.length}
+                        </Text>
+                      </View>
+                      {pendientes.length > 0 && (
+                        <View style={{ backgroundColor: '#F3F4F6', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}>
+                          <Text style={{ fontSize: 11, fontWeight: '800', color: '#4B5563' }}>
+                            Pendientes: {pendientes.length}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+
+                    {asistieron.length > 0 && (
+                      <View style={{ marginTop: 6, backgroundColor: '#F0FDF4', padding: 8, borderRadius: 8 }}>
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: '#166534' }}>
+                          Asistieron ({asistieron.length}):
+                        </Text>
+                        <Text style={styles.metaText}>
+                          {asistieron.map((r) => r.nombre).join(' · ')}
+                        </Text>
+                      </View>
+                    )}
+
+                    {justificaron.length > 0 && (
+                      <View style={{ marginTop: 6, backgroundColor: '#FFFBEB', padding: 8, borderRadius: 8 }}>
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: '#92400E' }}>
+                          Falta justificada ({justificaron.length}):
+                        </Text>
+                        <Text style={styles.metaText}>
+                          {justificaron.map((r) => r.nombre).join(' · ')}
+                        </Text>
+                      </View>
+                    )}
+
+                    {faltaron.length > 0 && (
+                      <View style={{ marginTop: 6, backgroundColor: '#FEF2F2', padding: 8, borderRadius: 8 }}>
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: '#991B1B' }}>
+                          Falta injustificada ({faltaron.length}):
+                        </Text>
+                        <Text style={styles.metaText}>
+                          {faltaron.map((r) => r.nombre).join(' · ')}
+                        </Text>
+                      </View>
+                    )}
+                  </>
+                );
+              })()}
             </View>
 
             {/* Bloques grabados y controles de Directiva */}
             {isBoard && (
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>Grabación y Borrador IA (Directiva)</Text>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.cardTitle}>Grabación y Borrador IA (Directiva)</Text>
+                  {details.recordings.length > 0 && (
+                    <Pressable onPress={() => setShowRecordingBlocks((v) => !v)}>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: '#1E3A8A' }}>
+                        {showRecordingBlocks
+                          ? 'Ocultar bloques'
+                          : `Ver detalle (${details.recordings.length})`}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
                 <Text style={styles.metaText}>
                   Bloques grabados: {details.recordings.length} · Transcritos:{' '}
                   {details.transcripts.length}
                 </Text>
-                {details.recordings.length > 0 && (
+                {showRecordingBlocks && details.recordings.length > 0 && (
                   <View style={styles.stackGap}>
                     {details.recordings.map((rec, idx) => (
                       <Text key={rec.id} style={styles.metaText}>
@@ -659,12 +771,35 @@ export function MeetingsScreen({
                       </View>
                     </>
                   ) : (
-                    <Text selectable style={styles.minuteContent}>
-                      {minute.contenido}
-                    </Text>
+                    <>
+                      {(() => {
+                        const acuerdos = parseMeetingAgreements(minute.contenido || '');
+                        if (acuerdos.length === 0) return null;
+                        return (
+                          <View style={{ backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 10, padding: 10, gap: 6, marginBottom: 8 }}>
+                            <Text style={{ fontSize: 12, fontWeight: '800', color: '#1E3A8A' }}>
+                              Resumen de Acuerdos ({acuerdos.length})
+                            </Text>
+                            {acuerdos.map((a, idx) => (
+                              <View key={idx} style={{ borderTopWidth: idx > 0 ? 1 : 0, borderTopColor: '#E2E8F0', paddingTop: idx > 0 ? 6 : 0 }}>
+                                <Text style={{ fontSize: 12, fontWeight: '700', color: '#111827' }}>
+                                  {idx + 1}. {a.acuerdo}
+                                </Text>
+                                <Text style={{ fontSize: 11, color: '#4B5563' }}>
+                                  Resp: {a.responsable} · Plazo: {a.plazo}
+                                </Text>
+                              </View>
+                            ))}
+                          </View>
+                        );
+                      })()}
+                      <Text selectable style={styles.minuteContent}>
+                        {minute.contenido}
+                      </Text>
+                    </>
                   )}
 
-                  {minute.hash_sha256 && (
+                  {Boolean(minute.hash_sha256) && (
                     <View style={styles.hashBox}>
                       <Text style={styles.hashLabel}>SHA-256 (integridad del acta):</Text>
                       <Text selectable style={styles.hashValue}>
@@ -740,7 +875,7 @@ export function MeetingsScreen({
                         </Text>
                       </Pressable>
 
-                      {(latestPdfResult?.pdfUrl || minute.pdf_path) && (
+                      {Boolean(latestPdfResult?.pdfUrl || minute.pdf_path) && (
                         <Pressable
                           style={styles.secondaryBtn}
                           onPress={() => {
@@ -775,7 +910,7 @@ export function MeetingsScreen({
                     </View>
                   )}
 
-                  {!isBoard && minute.pdf_path && (
+                  {!isBoard && Boolean(minute.pdf_path) && (
                     <Pressable
                       style={styles.secondaryBtn}
                       onPress={() => {
@@ -886,7 +1021,16 @@ export function MeetingsScreen({
           </Text>
         </View>
       ) : (
-        meetings.map((meeting) => (
+        meetings.map((meeting) => {
+          const ov = overviewByMeetingId[meeting.id];
+          const minuteLabel = !ov?.minute_estado
+            ? 'Sin acta'
+            : ov.minute_estado === 'aprobada'
+            ? 'Acta aprobada'
+            : ov.minute_estado === 'revision'
+            ? 'Acta en revisión'
+            : 'Acta borrador';
+          return (
           <Pressable
             key={meeting.id}
             style={styles.card}
@@ -899,10 +1043,27 @@ export function MeetingsScreen({
               <Text style={styles.metaText}>{formatDateTime(meeting.fecha)}</Text>
             </View>
             <Text style={styles.meetingTitle}>{meeting.titulo}</Text>
-            {meeting.lugar && <Text style={styles.metaText}>📍 {meeting.lugar}</Text>}
+            {Boolean(meeting.lugar) && <Text style={styles.metaText}>📍 {meeting.lugar}</Text>}
+            {ov && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                <View style={{ backgroundColor: '#DCFCE7', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 }}>
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#166534' }}>Asist: {ov.asistieron}</Text>
+                </View>
+                <View style={{ backgroundColor: '#FEF3C7', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 }}>
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#92400E' }}>Justif: {ov.justificaron}</Text>
+                </View>
+                <View style={{ backgroundColor: '#FEE2E2', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 }}>
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#991B1B' }}>Faltas: {ov.faltaron}</Text>
+                </View>
+                <View style={{ backgroundColor: '#F3F4F6', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 }}>
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#374151' }}>{minuteLabel}</Text>
+                </View>
+              </View>
+            )}
             <Text style={styles.openLink}>Ver asistencia y acta →</Text>
           </Pressable>
-        ))
+          );
+        })
       )}
 
       {/* Modal crear nueva reunión */}

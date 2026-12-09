@@ -26,6 +26,7 @@ import {
   ExternalLink,
   MessageCircle,
   UserCheck,
+  X,
 } from "lucide-react";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import type {
@@ -36,6 +37,7 @@ import type {
   GroupMemberName,
   MeetingAgreement,
   MeetingAttendanceRow,
+  MeetingRosterAttendanceEntry,
   MeetingRow,
   MeetingStatus,
   MemberRole,
@@ -97,6 +99,29 @@ const ATTENDANCE_LABELS: Record<
     badgeClass: "bg-slate-100 text-slate-700",
   },
 };
+
+const ATTENDANCE_REAL_STATUS_LABELS: Record<AttendanceRealStatus, string> = {
+  asistio: "Asistió",
+  falta_justificada: "Falta justificada",
+  falta_injustificada: "Falta injustificada",
+  pendiente: "Sin registrar",
+};
+
+const ATTENDANCE_REAL_STATUS_CLASSES: Record<AttendanceRealStatus, string> = {
+  asistio: "border-emerald-200 bg-emerald-50 text-emerald-800",
+  falta_justificada: "border-amber-200 bg-amber-50 text-amber-800",
+  falta_injustificada: "border-red-200 bg-red-50 text-red-800",
+  pendiente: "border-slate-200 bg-slate-50 text-slate-700",
+};
+
+const DIRECTIVA_ROLES: ReadonlySet<MemberRole> = new Set([
+  "presidente",
+  "tesorero",
+  "secretario",
+  "fiscal",
+  "vocal",
+  "suplente",
+]);
 
 const RECORDING_STATUS_META: Record<
   RecordingStatus,
@@ -326,9 +351,22 @@ export function MeetingsTab({
   currentRole,
 }: MeetingsTabProps) {
   const [meetings, setMeetings] = useState<MeetingRow[]>([]);
+  const [meetingOverviews, setMeetingOverviews] = useState<
+    Record<
+      string,
+      {
+        asistio_count: number;
+        justificada_count: number;
+        injustificada_count: number;
+        minute_estado: MinuteStatus | null;
+        minute_pdf_path: string | null;
+      }
+    >
+  >({});
   const [selectedMeetingId, setSelectedMeetingId] = useState<string | null>(
     null
   );
+  const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [filterYear, setFilterYear] = useState<string>("all");
   const [filterMonth, setFilterMonth] = useState<string>("all");
   const filterInitializedRef = useRef(false);
@@ -336,6 +374,12 @@ export function MeetingsTab({
 
   // Detalle de la reunión seleccionada
   const [attendance, setAttendance] = useState<MeetingAttendanceRow[]>([]);
+  const [rosterAttendance, setRosterAttendance] = useState<
+    MeetingRosterAttendanceEntry[]
+  >([]);
+  const [rosterAttendanceError, setRosterAttendanceError] = useState<
+    string | null
+  >(null);
   const [rosterList, setRosterList] = useState<RosterRow[]>([]);
   const [boardTerms, setBoardTerms] = useState<BoardTermRow[]>([]);
   const [fineSchedules, setFineSchedules] = useState<FineRateScheduleRow[]>([]);
@@ -358,6 +402,7 @@ export function MeetingsTab({
   );
   const [meetingFinesTotal, setMeetingFinesTotal] = useState<number>(0);
   const [recordings, setRecordings] = useState<RecordingRow[]>([]);
+  const [showRecordingBlocks, setShowRecordingBlocks] = useState(false);
   const [transcriptsByRec, setTranscriptsByRec] = useState<
     Record<string, TranscriptRow[]>
   >({});
@@ -418,7 +463,7 @@ export function MeetingsTab({
     setLoadingList(true);
     setErrorMsg(null);
     try {
-      const [meetingsRes, namesRes] = await Promise.all([
+      const [meetingsRes, namesRes, overviewRes] = await Promise.all([
         supabase
           .from("meetings")
           .select(
@@ -427,12 +472,37 @@ export function MeetingsTab({
           .eq("group_id", groupId)
           .order("fecha", { ascending: false }),
         supabase.rpc("get_group_member_names", { p_group_id: groupId }),
+        supabase.rpc("get_group_meetings_overview", { p_group_id: groupId }),
       ]);
 
       if (meetingsRes.error) throw meetingsRes.error;
 
       const list = (meetingsRes.data ?? []) as MeetingRow[];
       setMeetings(list);
+
+      if (!overviewRes.error && Array.isArray(overviewRes.data)) {
+        const ovMap: Record<
+          string,
+          {
+            asistio_count: number;
+            justificada_count: number;
+            injustificada_count: number;
+            minute_estado: MinuteStatus | null;
+            minute_pdf_path: string | null;
+          }
+        > = {};
+        for (const ov of overviewRes.data as Array<{
+          meeting_id: string;
+          asistio_count: number;
+          justificada_count: number;
+          injustificada_count: number;
+          minute_estado: MinuteStatus | null;
+          minute_pdf_path: string | null;
+        }>) {
+          ovMap[ov.meeting_id] = ov;
+        }
+        setMeetingOverviews(ovMap);
+      }
 
       if (!filterInitializedRef.current && list.length > 0) {
         const latest = getMeetingYearMonth(list[0].fecha);
@@ -472,8 +542,10 @@ export function MeetingsTab({
 
     setLoadingDetail(true);
     setErrorMsg(null);
+    setRosterAttendance([]);
+    setRosterAttendanceError(null);
     try {
-      const [attRes, recRes, minRes] = await Promise.all([
+      const [attRes, recRes, minRes, rosterAttendanceRes] = await Promise.all([
         supabase
           .from("meeting_attendance")
           .select(
@@ -497,6 +569,9 @@ export function MeetingsTab({
           .order("created_at", { ascending: false })
           .limit(1)
           .maybeSingle(),
+        supabase.rpc("get_meeting_attendance_roster", {
+          p_meeting_id: meetingId,
+        }),
       ]);
 
       if (attRes.error) throw attRes.error;
@@ -505,6 +580,18 @@ export function MeetingsTab({
 
       setAttendance((attRes.data ?? []) as MeetingAttendanceRow[]);
       setAttendanceDrafts({});
+      if (rosterAttendanceRes.error) {
+        setRosterAttendance([]);
+        setRosterAttendanceError(
+          `No se pudo cargar la asistencia del padrón: ${rosterAttendanceRes.error.message}`
+        );
+      } else {
+        setRosterAttendance(
+          (rosterAttendanceRes.data ??
+            []) as MeetingRosterAttendanceEntry[]
+        );
+        setRosterAttendanceError(null);
+      }
 
       // Cargar padrón activo, períodos directivos, tarifario histórico y total real de multas
       const [rosterRes, finesRes, termsRes, schedRes] = await Promise.all([
@@ -1332,6 +1419,19 @@ export function MeetingsTab({
     };
   }, [attendance, rosterList.length]);
 
+  const rosterAttendanceCounts = useMemo(() => {
+    const count = (status: AttendanceRealStatus) =>
+      rosterAttendance.filter((entry) => entry.estado_asistencia === status)
+        .length;
+    return {
+      asistio: count("asistio"),
+      justificadas: count("falta_justificada"),
+      injustificadas: count("falta_injustificada"),
+      pendientes: count("pendiente"),
+      total: rosterAttendance.length,
+    };
+  }, [rosterAttendance]);
+
   const activeAudioCount = useMemo(
     () => recordings.filter((r) => r.estado !== "eliminado").length,
     [recordings]
@@ -1588,104 +1688,174 @@ export function MeetingsTab({
           </span>
         </div>
 
-        {/* Layout principal: Lista de reuniones + Detalle */}
-        <div className="grid gap-6 lg:grid-cols-12">
-          {/* Columna izquierda: listado de reuniones con scroll independiente */}
-          <div className="lg:col-span-4">
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <div className="border-b border-slate-200 px-4 py-3">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                  Reuniones ({filteredMeetings.length})
-                </h3>
-              </div>
-
-              {loadingList ? (
-                <div className="flex items-center justify-center gap-2 p-8 text-xs text-slate-500">
-                  <Loader2 className="h-4 w-4 animate-spin text-brand-700" />
-                  Cargando reuniones...
-                </div>
-              ) : meetings.length === 0 ? (
-                <div className="p-8 text-center">
-                  <CalendarDays className="mx-auto h-8 w-8 text-slate-400" />
-                  <p className="mt-2 text-sm font-medium text-slate-700">
-                    No hay reuniones registradas
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Crea la primera reunión usando el botón &ldquo;Nueva
-                    reunión&rdquo;.
-                  </p>
-                </div>
-              ) : filteredMeetings.length === 0 ? (
-                <div className="p-8 text-center">
-                  <CalendarDays className="mx-auto h-8 w-8 text-slate-400" />
-                  <p className="mt-2 text-sm font-medium text-slate-700">
-                    No hay reuniones en este periodo
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFilterYear("all");
-                      setFilterMonth("all");
-                    }}
-                    className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-800 transition hover:bg-brand-100"
-                  >
-                    Ver todas las reuniones
-                  </button>
-                </div>
-              ) : (
-                <div className="max-h-[70vh] overflow-y-auto divide-y divide-slate-200">
-                  {filteredMeetings.map((m) => {
-                    const active = m.id === selectedMeetingId;
-                    const meta = MEETING_STATUS_META[m.estado];
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setSelectedMeetingId(m.id)}
-                        className={`block w-full p-4 text-left transition ${
-                          active
-                            ? "bg-brand-50/80 ring-1 ring-inset ring-brand-200"
-                            : "hover:bg-slate-50"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
-                          >
-                            {meta.label}
-                          </span>
-                          <span className="text-[11px] text-slate-500">
-                            {formatDateTimePE(m.fecha)}
-                          </span>
-                        </div>
-                        <p className="mt-2 font-semibold text-slate-900">
-                          {m.titulo}
-                        </p>
-                        {m.lugar && (
-                          <p className="mt-1 inline-flex items-center gap-1 text-xs text-slate-500">
-                            <MapPin className="h-3 w-3 shrink-0" />
-                            <span className="truncate">{m.lugar}</span>
-                          </p>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+        {/* Listado de reuniones a ancho completo; doble clic abre el detalle */}
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+              Reuniones ({filteredMeetings.length})
+            </h3>
+            <span className="text-[11px] text-slate-500">
+              Haz <strong>doble clic</strong> sobre una reunión para ver su
+              detalle, acta en PDF, acuerdos y asistencia.
+            </span>
           </div>
 
-          {/* Columna derecha: detalle de la reunión seleccionada */}
-          <div className="space-y-6 lg:col-span-8">
-            {!selectedMeeting ? (
-              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
-                <FileText className="mx-auto h-9 w-9 text-slate-400" />
-                <p className="mt-3 text-sm font-semibold text-slate-700">
-                  Selecciona una reunión para ver su asistencia, grabaciones y
-                  acta
-                </p>
+          {loadingList ? (
+            <div className="flex items-center justify-center gap-2 p-8 text-xs text-slate-500">
+              <Loader2 className="h-4 w-4 animate-spin text-brand-700" />
+              Cargando reuniones...
+            </div>
+          ) : meetings.length === 0 ? (
+            <div className="p-8 text-center">
+              <CalendarDays className="mx-auto h-8 w-8 text-slate-400" />
+              <p className="mt-2 text-sm font-medium text-slate-700">
+                No hay reuniones registradas
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Crea la primera reunión usando el botón &ldquo;Nueva
+                reunión&rdquo;.
+              </p>
+            </div>
+          ) : filteredMeetings.length === 0 ? (
+            <div className="p-8 text-center">
+              <CalendarDays className="mx-auto h-8 w-8 text-slate-400" />
+              <p className="mt-2 text-sm font-medium text-slate-700">
+                No hay reuniones en este periodo
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterYear("all");
+                  setFilterMonth("all");
+                }}
+                className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-800 transition hover:bg-brand-100"
+              >
+                Ver todas las reuniones
+              </button>
+            </div>
+          ) : (
+            <div className="max-h-[70vh] overflow-y-auto divide-y divide-slate-200">
+              {filteredMeetings.map((m) => {
+                const active = m.id === selectedMeetingId;
+                const meta = MEETING_STATUS_META[m.estado];
+                const ov = meetingOverviews[m.id];
+                const minMeta = ov?.minute_estado
+                  ? MINUTE_STATUS_META[ov.minute_estado]
+                  : null;
+                return (
+                  <div
+                    key={m.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedMeetingId(m.id)}
+                    onDoubleClick={() => {
+                      setSelectedMeetingId(m.id);
+                      setDetailModalOpen(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        setSelectedMeetingId(m.id);
+                        setDetailModalOpen(true);
+                      }
+                    }}
+                    className={`flex cursor-pointer select-none flex-col gap-3 p-4 transition sm:flex-row sm:items-center sm:justify-between ${
+                      active
+                        ? "bg-brand-50/70 ring-1 ring-inset ring-brand-200"
+                        : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
+                        >
+                          {meta.label}
+                        </span>
+                        <span className="text-xs text-slate-500">
+                          {formatDateTimePE(m.fecha)}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 font-semibold text-slate-900">
+                        {m.titulo}
+                      </p>
+                      {m.lugar && (
+                        <p className="mt-0.5 inline-flex items-center gap-1 text-xs text-slate-500">
+                          <MapPin className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{m.lugar}</span>
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                      {ov && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                          <span className="rounded-md bg-emerald-50 px-2 py-1 text-emerald-800 ring-1 ring-inset ring-emerald-200">
+                            Asistieron: {ov.asistio_count}
+                          </span>
+                          <span className="rounded-md bg-amber-50 px-2 py-1 text-amber-800 ring-1 ring-inset ring-amber-200">
+                            Justif.: {ov.justificada_count}
+                          </span>
+                          <span className="rounded-md bg-red-50 px-2 py-1 text-red-800 ring-1 ring-inset ring-red-200">
+                            Faltaron: {ov.injustificada_count}
+                          </span>
+                          {minMeta ? (
+                            <span
+                              className={`rounded-md px-2 py-1 ${minMeta.badgeClass}`}
+                            >
+                              Acta: {minMeta.label}
+                              {ov.minute_pdf_path ? " · PDF" : ""}
+                            </span>
+                          ) : (
+                            <span className="rounded-md bg-slate-100 px-2 py-1 text-slate-600">
+                              Sin acta
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedMeetingId(m.id);
+                          setDetailModalOpen(true);
+                        }}
+                        className="rounded-lg border border-brand-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-brand-800 transition hover:bg-brand-50"
+                      >
+                        Ver detalle
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Modal de detalle completo (se abre al dar doble clic en una reunión) */}
+        {detailModalOpen && selectedMeeting && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+            onClick={() => setDetailModalOpen(false)}
+          >
+            <div
+              className="max-h-[90vh] w-full max-w-5xl space-y-6 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50 p-5 shadow-2xl sm:p-6"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Detalle de Reunión y Acta
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDetailModalOpen(false)}
+                  aria-label="Cerrar detalle de reunión"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Cerrar
+                </button>
               </div>
-            ) : loadingDetail ? (
+              {loadingDetail ? (
               <div className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white p-12 text-sm text-slate-500">
                 <Loader2 className="h-5 w-5 animate-spin text-brand-700" />
                 Cargando detalle de la reunión...
@@ -1696,13 +1866,28 @@ export function MeetingsTab({
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
-                      <span
-                        className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                          MEETING_STATUS_META[selectedMeeting.estado].badgeClass
-                        }`}
-                      >
-                        {MEETING_STATUS_META[selectedMeeting.estado].label}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                            MEETING_STATUS_META[selectedMeeting.estado].badgeClass
+                          }`}
+                        >
+                          {MEETING_STATUS_META[selectedMeeting.estado].label}
+                        </span>
+                        {minute ? (
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                              MINUTE_STATUS_META[minute.estado].badgeClass
+                            }`}
+                          >
+                            Acta: {MINUTE_STATUS_META[minute.estado].label}
+                          </span>
+                        ) : (
+                          <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
+                            Sin acta generada
+                          </span>
+                        )}
+                      </div>
                       <h3 className="mt-2 text-lg font-bold text-slate-900">
                         {selectedMeeting.titulo}
                       </h3>
@@ -1720,32 +1905,55 @@ export function MeetingsTab({
                       </div>
                     </div>
 
-                    {canManageMeetings && (
-                      <div className="flex items-center gap-2">
-                        <label
-                          htmlFor="meeting-status-select"
-                          className="sr-only"
+                    <div className="flex flex-wrap items-center gap-2">
+                      {pdfUrl ? (
+                        <a
+                          href={pdfUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-brand-800 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-brand-900"
                         >
-                          Estado de la reunión
-                        </label>
-                        <select
-                          id="meeting-status-select"
-                          value={selectedMeeting.estado}
-                          disabled={updatingMeetingStatus}
-                          onChange={(e) =>
-                            handleUpdateMeetingStatus(
-                              e.target.value as MeetingStatus
-                            )
-                          }
-                          className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 focus:border-brand-600 focus:outline-none"
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          Ver Acta en PDF
+                        </a>
+                      ) : minute ? (
+                        <button
+                          type="button"
+                          onClick={() => window.print()}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-800 hover:bg-brand-100"
                         >
-                          <option value="programada">Programada</option>
-                          <option value="en_curso">En curso</option>
-                          <option value="finalizada">Finalizada</option>
-                          <option value="cancelada">Cancelada</option>
-                        </select>
-                      </div>
-                    )}
+                          <Printer className="h-3.5 w-3.5" />
+                          Imprimir / PDF
+                        </button>
+                      ) : null}
+
+                      {canManageMeetings && (
+                        <div className="flex items-center gap-2">
+                          <label
+                            htmlFor="meeting-status-select"
+                            className="sr-only"
+                          >
+                            Estado de la reunión
+                          </label>
+                          <select
+                            id="meeting-status-select"
+                            value={selectedMeeting.estado}
+                            disabled={updatingMeetingStatus}
+                            onChange={(e) =>
+                              handleUpdateMeetingStatus(
+                                e.target.value as MeetingStatus
+                              )
+                            }
+                            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 focus:border-brand-600 focus:outline-none"
+                          >
+                            <option value="programada">Programada</option>
+                            <option value="en_curso">En curso</option>
+                            <option value="finalizada">Finalizada</option>
+                            <option value="cancelada">Cancelada</option>
+                          </select>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   {selectedMeeting.agenda && (
@@ -1758,9 +1966,47 @@ export function MeetingsTab({
                       </p>
                     </div>
                   )}
+
+                  {/* Resumen ejecutivo de acuerdos del acta */}
+                  <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-600">
+                        <ListChecks className="h-3.5 w-3.5 text-brand-700" />
+                        Resumen de Acuerdos ({structured.acuerdos.length})
+                      </p>
+                      {minute && (
+                        <span className="text-[11px] font-medium text-slate-500">
+                          Estado: {MINUTE_STATUS_META[minute.estado].label}
+                        </span>
+                      )}
+                    </div>
+                    {structured.acuerdos.length === 0 ? (
+                      <p className="mt-1.5 text-xs text-slate-500">
+                        {minute
+                          ? "No se registraron acuerdos estructurados en el acta."
+                          : "Aún no hay acta registrada para mostrar acuerdos."}
+                      </p>
+                    ) : (
+                      <ul className="mt-2 space-y-1.5 text-xs">
+                        {structured.acuerdos.map((a, idx) => (
+                          <li
+                            key={idx}
+                            className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg bg-white px-3 py-2 ring-1 ring-inset ring-slate-200"
+                          >
+                            <span className="font-medium text-slate-900">
+                              {idx + 1}. {a.acuerdo}
+                            </span>
+                            <span className="text-[11px] text-slate-500">
+                              {a.responsable} · {a.plazo}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 </div>
 
-                {/* Sección 1: Lista de Asistencia (completa solo para Presidenta/Tesorera/Admin; propia para vecinos) */}
+                {/* La asistencia es editable solo por directiva autorizada; otros socios la ven en modo lectura. */}
                 {!canEditAttendance ? (
                   <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                     <div className="flex items-center gap-2">
@@ -1821,6 +2067,66 @@ export function MeetingsTab({
                       Solo la Tesorera, la Presidenta o el Administrador pueden
                       registrar y editar la asistencia general de las reuniones.
                     </p>
+                    <div className="mt-4 rounded-xl border border-slate-200 p-4">
+                      <h5 className="text-xs font-bold text-slate-900">
+                        Asistencia general del padrón
+                      </h5>
+                      {rosterAttendanceError ? (
+                        <p
+                          role="alert"
+                          className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800"
+                        >
+                          {rosterAttendanceError}
+                        </p>
+                      ) : rosterAttendance.length === 0 ? (
+                        <p className="mt-3 text-xs text-slate-500">
+                          No hay vecinos activos en el padrón para esta reunión.
+                        </p>
+                      ) : (
+                        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                          {(
+                            [
+                              "asistio",
+                              "falta_justificada",
+                              "falta_injustificada",
+                              "pendiente",
+                            ] as AttendanceRealStatus[]
+                          ).map((status) => {
+                            const rows = rosterAttendance.filter(
+                              (entry) => entry.estado_asistencia === status
+                            );
+                            return (
+                              <section
+                                key={status}
+                                className={`rounded-lg border p-3 ${ATTENDANCE_REAL_STATUS_CLASSES[status]}`}
+                              >
+                                <h6 className="text-xs font-bold">
+                                  {ATTENDANCE_REAL_STATUS_LABELS[status]} (
+                                  {rows.length})
+                                </h6>
+                                {rows.length === 0 ? (
+                                  <p className="mt-2 text-xs opacity-80">—</p>
+                                ) : (
+                                  <ul className="mt-2 space-y-1.5 text-xs">
+                                    {rows.map((entry) => (
+                                      <li
+                                        key={entry.roster_id}
+                                        className="flex flex-wrap justify-between gap-x-3"
+                                      >
+                                        <span>{entry.nombre}</span>
+                                        <span className="font-medium opacity-80">
+                                          {entry.cargo}
+                                        </span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </section>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 ) : (
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
@@ -1941,13 +2247,18 @@ export function MeetingsTab({
 
                     for (const row of attendance) {
                       if (row.user_id) seenUsers.add(row.user_id);
-                      if (row.roster_id) seenRoster.add(row.roster_id);
                       const rosterMatch = row.roster_id
                         ? rosterList.find((r) => r.id === row.roster_id)
-                        : undefined;
+                        : row.user_id
+                          ? rosterList.find(
+                              (r) => r.linked_user_id === row.user_id
+                            )
+                          : undefined;
+                      const rosterId = row.roster_id ?? rosterMatch?.id ?? null;
+                      if (rosterId) seenRoster.add(rosterId);
                       const nombre =
-                        (row.user_id && memberNames[row.user_id]) ||
                         rosterMatch?.apellidos_nombres ||
+                        (row.user_id && memberNames[row.user_id]) ||
                         "Vecino registrado";
                       const estadoReal: AttendanceRealStatus =
                         row.estado_asistencia ??
@@ -1956,10 +2267,10 @@ export function MeetingsTab({
                         key: row.id,
                         nombre,
                         userId: row.user_id,
-                        rosterId: row.roster_id ?? null,
+                        rosterId,
                         respuesta: row.respuesta,
                         estadoReal,
-                        isPadron: Boolean(row.roster_id && !row.user_id),
+                        isPadron: Boolean(rosterId),
                       });
                     }
 
@@ -1978,6 +2289,38 @@ export function MeetingsTab({
                         isPadron: !r.linked_user_id,
                       });
                     }
+
+                    const meetingDateIso = getMeetingDateIsoPeru(
+                      selectedMeeting.fecha
+                    );
+                    const isBoardMember = (item: (typeof combinedRows)[number]) => {
+                      const rosterMatch = item.rosterId
+                        ? rosterList.find((r) => r.id === item.rosterId)
+                        : undefined;
+                      const hasActiveTerm = boardTerms.some(
+                        (term) =>
+                          term.activo &&
+                          meetingDateIso >= term.fecha_inicio &&
+                          meetingDateIso <= term.fecha_fin &&
+                          ((item.userId && term.user_id === item.userId) ||
+                            (item.rosterId && term.roster_id === item.rosterId))
+                      );
+                      return (
+                        hasActiveTerm ||
+                        Boolean(
+                          rosterMatch &&
+                            DIRECTIVA_ROLES.has(rosterMatch.rol_asignado)
+                        )
+                      );
+                    };
+                    combinedRows.sort((a, b) => {
+                      const aIsBoard = isBoardMember(a);
+                      const bIsBoard = isBoardMember(b);
+                      if (aIsBoard !== bIsBoard) return aIsBoard ? -1 : 1;
+                      return a.nombre.localeCompare(b.nombre, "es", {
+                        sensitivity: "base",
+                      });
+                    });
 
                     if (combinedRows.length === 0) {
                       return (
@@ -2056,7 +2399,7 @@ export function MeetingsTab({
                           </button>
                         </div>
 
-                        <div className="mt-3 max-h-96 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200">
+                        <div className="mt-4">
                           {combinedRows.map((item) => {
                             const respMeta = ATTENDANCE_LABELS[item.respuesta];
                             const draft = attendanceDrafts[item.key];
@@ -2079,12 +2422,12 @@ export function MeetingsTab({
                             return (
                               <div
                                 key={item.key}
-                                className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm ${
-                                  isModified ? "bg-brand-50/40" : ""
+                                className={`grid gap-3 border-b border-slate-100 px-2 py-4 text-sm last:border-b-0 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center ${
+                                  isModified ? "rounded-xl bg-brand-50/40" : ""
                                 }`}
                               >
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-medium text-slate-900">
+                                <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                                  <span className="font-semibold leading-5 text-slate-900">
                                     {item.nombre}
                                   </span>
                                   {activeTerm ? (
@@ -2116,7 +2459,7 @@ export function MeetingsTab({
                                   )}
                                 </div>
 
-                                <div className="flex flex-wrap items-center gap-1.5">
+                                <div className="flex flex-wrap items-center gap-2">
                                   <button
                                     type="button"
                                     disabled={savingAttendanceBatch}
@@ -2128,7 +2471,7 @@ export function MeetingsTab({
                                         "asistio"
                                       )
                                     }
-                                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                                       displayedStatus === "asistio"
                                         ? "bg-emerald-600 text-white"
                                         : "border border-slate-300 bg-white text-slate-700 hover:bg-emerald-50"
@@ -2147,7 +2490,7 @@ export function MeetingsTab({
                                         "falta_justificada"
                                       )
                                     }
-                                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                                       displayedStatus === "falta_justificada"
                                         ? "bg-amber-500 text-white"
                                         : "border border-slate-300 bg-white text-slate-700 hover:bg-amber-50"
@@ -2166,7 +2509,7 @@ export function MeetingsTab({
                                         "falta_injustificada"
                                       )
                                     }
-                                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                                       displayedStatus === "falta_injustificada"
                                         ? "bg-red-600 text-white"
                                         : "border border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
@@ -2265,6 +2608,18 @@ export function MeetingsTab({
                         )}
                         Eliminar audios de Storage (Ley 29733)
                       </button>
+
+                      {recordings.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowRecordingBlocks((v) => !v)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                        >
+                          {showRecordingBlocks
+                            ? "Ocultar detalle de bloques"
+                            : `Ver detalle de bloques (${recordings.length})`}
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -2274,7 +2629,7 @@ export function MeetingsTab({
                       grabar bloques de audio con notificación visible desde la
                       App Android o redactar el acta manualmente abajo.
                     </p>
-                  ) : (
+                  ) : showRecordingBlocks ? (
                     <div className="mt-4 space-y-3">
                       {recordings.map((rec, idx) => {
                         const recMeta = RECORDING_STATUS_META[rec.estado];
@@ -2327,7 +2682,7 @@ export function MeetingsTab({
                         );
                       })}
                     </div>
-                  )}
+                  ) : null}
                 </div>
                 )}
 
@@ -2790,8 +3145,9 @@ export function MeetingsTab({
                 </form>
               </>
             )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* ===================================================================== */}
@@ -2835,23 +3191,64 @@ export function MeetingsTab({
               </span>{" "}
               <span>{MINUTE_STATUS_META[minuteEstado].label}</span>
             </div>
-            <div className="col-span-2">
-              <span className="font-bold uppercase text-slate-600">
-                Asistentes presentes ({attendanceCounts.asistio}):
-              </span>{" "}
-              <span>
-                {attendance
-                  .filter((a) => a.asistio)
-                  .map(
-                    (a) =>
-                      (a.user_id
-                        ? memberNames[a.user_id]
-                        : rosterList.find((r) => r.id === a.roster_id)
-                            ?.apellidos_nombres) ?? "Vecino"
-                  )
-                  .join(", ") || "Según relación adjunta"}
-              </span>
-            </div>
+            <section className="col-span-2">
+              <h2 className="font-bold uppercase text-slate-600">
+                Relación de asistencia según padrón activo
+              </h2>
+              {rosterAttendanceError ? (
+                <p className="mt-2 text-xs text-red-700">
+                  No se pudo cargar la relación de asistencia:{" "}
+                  {rosterAttendanceError}
+                </p>
+              ) : rosterAttendance.length === 0 ? (
+                <p className="mt-2 text-xs text-slate-600">
+                  No hay fichas activas del padrón para esta reunión.
+                </p>
+              ) : (
+                <>
+                  <table className="mt-2 w-full border-collapse border border-slate-400 text-left text-xs">
+                    <thead>
+                      <tr className="bg-slate-100">
+                        <th className="border border-slate-400 px-2 py-1 font-bold">
+                          Nombre
+                        </th>
+                        <th className="border border-slate-400 px-2 py-1 font-bold">
+                          Cargo
+                        </th>
+                        <th className="border border-slate-400 px-2 py-1 font-bold">
+                          Asistencia
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rosterAttendance.map((entry) => (
+                        <tr key={entry.roster_id}>
+                          <td className="border border-slate-400 px-2 py-1">
+                            {entry.nombre}
+                          </td>
+                          <td className="border border-slate-400 px-2 py-1">
+                            {entry.cargo}
+                          </td>
+                          <td className="border border-slate-400 px-2 py-1">
+                            {
+                              ATTENDANCE_REAL_STATUS_LABELS[
+                                entry.estado_asistencia
+                              ]
+                            }
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p className="mt-2 text-xs text-slate-600">
+                    Asistieron: {rosterAttendanceCounts.asistio} · Faltas
+                    justificadas: {rosterAttendanceCounts.justificadas} ·
+                    Faltas injustificadas: {rosterAttendanceCounts.injustificadas}{" "}
+                    · Sin registrar: {rosterAttendanceCounts.pendientes}
+                  </p>
+                </>
+              )}
+            </section>
           </div>
 
           <section className="mt-6">
@@ -2945,14 +3342,16 @@ export function MeetingsTab({
 
           <div className="mt-8 border-t border-slate-400 pt-3 text-[11px] text-slate-700">
             <p>
-              <strong>Hash de integridad (SHA-256):</strong>{" "}
+              <strong>Hash SHA-256 del contenido guardado del acta:</strong>{" "}
               <code className="break-all font-mono">
                 {minute?.hash_sha256 || "Pendiente de guardar acta"}
               </code>
             </p>
             <p className="mt-1 text-slate-500">
               Respaldo digital generado desde el Portal de Asociación Bello
-              Horizonte. Las conformidades digitales constituyen constancia
+              Horizonte. El hash corresponde al contenido guardado del acta;
+              la relación de asistencia impresa refleja los registros actuales
+              del padrón. Las conformidades digitales constituyen constancia
               interna de conocimiento y aprobación previa al asiento físico en
               el Libro de Actas legalizado.
             </p>

@@ -366,12 +366,6 @@ BEGIN
     WHERE id = v_target.id
     RETURNING * INTO v_target;
 
-    -- Marcar también en padrón si estaba vinculado
-    UPDATE public.association_roster
-    SET estado = 'retirado'
-    WHERE group_id = v_target.group_id
-      AND linked_user_id = v_target.user_id;
-
     RETURN v_target;
 END;
 $$;

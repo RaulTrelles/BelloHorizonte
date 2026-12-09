@@ -11,11 +11,14 @@ import {
   FolderKanban,
   Wallet,
   BarChart3,
+  Landmark,
   LogOut,
   ShieldAlert,
   Loader2,
   Lock,
   AlertCircle,
+  Gavel,
+  Receipt,
 } from "lucide-react";
 import {
   getSupabaseBrowserClient,
@@ -30,12 +33,19 @@ import { MeetingsTab } from "@/components/admin/MeetingsTab";
 import { ProjectsTab } from "@/components/admin/ProjectsTab";
 import { TreasuryTab } from "@/components/admin/TreasuryTab";
 import { IncomeSummaryTab } from "@/components/admin/IncomeSummaryTab";
+import { BoardTermsTab } from "@/components/admin/BoardTermsTab";
+import { AppUsersTab } from "@/components/admin/AppUsersTab";
 
 type AdminTab =
   | "miembros"
+  | "usuarios-app"
+  | "directiva"
   | "alertas"
   | "proyectos"
+  | "mi_estado"
   | "tesoreria"
+  | "multas"
+  | "estado_cuenta"
   | "ingresos"
   | "comunicados"
   | "reuniones";
@@ -174,7 +184,7 @@ export function AdminDashboard() {
     if (supabase) {
       await supabase.auth.signOut();
     }
-    router.replace("/login");
+    router.replace("/");
   }
 
   if (!configured) {
@@ -271,133 +281,204 @@ export function AdminDashboard() {
   }
 
   const { group, membership } = currentManaged;
+  const isBoardFinance =
+    membership.rol === "admin" ||
+    membership.rol === "presidente" ||
+    membership.rol === "tesorero";
+  const canManageRoster =
+    isBoardFinance ||
+    membership.rol === "fiscal" ||
+    membership.rol === "vocal";
+  const canReviewAppUsers = [
+    "admin",
+    "presidente",
+    "tesorero",
+    "fiscal",
+    "vocal",
+  ].includes(membership.rol);
+
+  const navSections = [
+    {
+      sectionTitle: "Seguridad y Comunidad",
+      items: [
+        { id: "alertas" as const, label: "Alertas (En vivo)", Icon: Siren },
+        {
+          id: "miembros" as const,
+          label: canManageRoster ? "Vecinos y Padrón" : "Directorio Vecinos",
+          Icon: Users,
+        },
+        ...(canReviewAppUsers
+          ? [{ id: "usuarios-app" as const, label: "Usuarios de la App", Icon: Users }]
+          : []),
+        { id: "comunicados" as const, label: "Comunicados", Icon: Megaphone },
+      ],
+    },
+    {
+      sectionTitle: "Organización",
+      items: [
+        {
+          id: "directiva" as const,
+          label: "Junta Directiva",
+          Icon: Landmark,
+        },
+      ],
+    },
+    {
+      sectionTitle: "Finanzas y Conceptos",
+      items: [
+        { id: "proyectos" as const, label: "Conceptos y Avance", Icon: FolderKanban },
+        { id: "mi_estado" as const, label: "Mi Estado de Cuenta", Icon: Wallet },
+        ...(isBoardFinance
+          ? [
+              {
+                id: "tesoreria" as const,
+                label: "Asignación de Cuotas",
+                Icon: Wallet,
+              },
+              {
+                id: "multas" as const,
+                label: "Config. de Multas",
+                Icon: Gavel,
+              },
+              {
+                id: "estado_cuenta" as const,
+                label: "Estado de Cuenta General",
+                Icon: Receipt,
+              },
+              {
+                id: "ingresos" as const,
+                label: "Resumen de Ingresos",
+                Icon: BarChart3,
+              },
+            ]
+          : []),
+      ],
+    },
+    {
+      sectionTitle: "Asambleas",
+      items: [
+        {
+          id: "reuniones" as const,
+          label: "Reuniones y Actas",
+          Icon: CalendarDays,
+        },
+      ],
+    },
+  ];
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-      {/* Encabezado del Panel */}
-      <div className="no-print mb-6 flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-6">
-        <div className="flex items-start gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-800 text-white">
-            <ShieldAlert className="h-6 w-6" aria-hidden="true" />
-          </span>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl font-bold text-slate-900">
-                Consola Administrativa
-              </h1>
-              <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-xs font-semibold capitalize text-brand-800">
-                Rol: {membership.rol}
+    <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
+      <div className="grid gap-6 lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start">
+        {/* Barra de navegación lateral izquierda (Sidebar) */}
+        <aside className="no-print lg:sticky lg:top-6">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            {/* Identidad y sesión */}
+            <div className="flex items-start gap-3 border-b border-slate-100 pb-4">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-800 text-white">
+                <ShieldAlert className="h-5 w-5" aria-hidden="true" />
               </span>
+              <div className="min-w-0">
+                <h1 className="truncate text-sm font-bold text-slate-900">
+                  {group.nombre}
+                </h1>
+                <span className="mt-1 inline-block rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-semibold capitalize text-brand-800">
+                  Rol: {membership.rol}
+                </span>
+                {userEmail && (
+                  <p className="mt-1 truncate text-[11px] text-slate-500" title={userEmail}>
+                    {userEmail}
+                  </p>
+                )}
+              </div>
             </div>
-            <p className="mt-0.5 text-xs text-slate-500">
-              {group.nombre} · Sesión: {userEmail}
-            </p>
-          </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {managedGroups.length > 1 && (
-            <select
-              aria-label="Seleccionar grupo"
-              value={group.id}
-              onChange={(e) => setSelectedGroupId(e.target.value)}
-              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-brand-600 focus:outline-none"
+            {managedGroups.length > 1 && (
+              <div className="mt-3 border-b border-slate-100 pb-3">
+                <select
+                  aria-label="Seleccionar grupo"
+                  value={group.id}
+                  onChange={(e) => setSelectedGroupId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-brand-600 focus:outline-none"
+                >
+                  {managedGroups.map((item) => (
+                    <option key={item.group.id} value={item.group.id}>
+                      {item.group.nombre} ({item.membership.rol})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Menú agrupado por áreas */}
+            <nav
+              className="mt-4 space-y-5"
+              role="tablist"
+              aria-label="Secciones administrativas"
             >
-              {managedGroups.map((item) => (
-                <option key={item.group.id} value={item.group.id}>
-                  {item.group.nombre} ({item.membership.rol})
-                </option>
+              {navSections.map((sec) => (
+                <div key={sec.sectionTitle}>
+                  <p className="px-2.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    {sec.sectionTitle}
+                  </p>
+                  <div className="mt-1.5 space-y-1">
+                    {sec.items.map(({ id, label, Icon }) => {
+                      const active = activeTab === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setActiveTab(id)}
+                          className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition ${
+                            active
+                              ? "bg-brand-800 text-white shadow-sm"
+                              : "text-slate-700 hover:bg-slate-100"
+                          }`}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span className="truncate">{label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               ))}
-            </select>
-          )}
+            </nav>
 
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-          >
-            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-            Cerrar sesión
-          </button>
-        </div>
-      </div>
+            <div className="mt-5 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                Cerrar sesión
+              </button>
+            </div>
+          </div>
+        </aside>
 
-      {/* Pestañas */}
-      <div
-        className="no-print mb-6 flex flex-wrap gap-2 border-b border-slate-200 pb-3"
-        role="tablist"
-        aria-label="Secciones administrativas"
-      >
-        {(
-          [
-            { id: "alertas", label: "Alertas (En vivo)", Icon: Siren },
-            {
-              id: "miembros",
-              label:
-                membership.rol === "admin" ||
-                membership.rol === "presidente" ||
-                membership.rol === "tesorero" ||
-                membership.rol === "fiscal" ||
-                membership.rol === "vocal"
-                  ? "Vecinos y Padrón"
-                  : "Directorio Vecinos",
-              Icon: Users,
-            },
-            { id: "proyectos", label: "Conceptos y Avance", Icon: FolderKanban },
-            {
-              id: "tesoreria",
-              label:
-                membership.rol === "admin" ||
-                membership.rol === "presidente" ||
-                membership.rol === "tesorero"
-                  ? "Tesorería y Multas"
-                  : "Mi Estado de Cuenta",
-              Icon: Wallet,
-            },
-            ...(membership.rol === "admin" ||
-            membership.rol === "presidente" ||
-            membership.rol === "tesorero"
-              ? [
-                  {
-                    id: "ingresos" as const,
-                    label: "Resumen de Ingresos",
-                    Icon: BarChart3,
-                  },
-                ]
-              : []),
-            {
-              id: "reuniones",
-              label: "Reuniones y Actas",
-              Icon: CalendarDays,
-            },
-            { id: "comunicados", label: "Comunicados", Icon: Megaphone },
-          ] as const
-        ).map(({ id, label, Icon }) => {
-          const active = activeTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setActiveTab(id)}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
-                active
-                  ? "bg-brand-800 text-white shadow-sm"
-                  : "bg-white text-slate-700 ring-1 ring-inset ring-slate-200 hover:bg-slate-50"
-              }`}
-            >
-              <Icon className="h-4 w-4" aria-hidden="true" />
-              {label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Contenido del tab activo */}
-      <div role="tabpanel">
+        {/* Contenido principal */}
+        <div className="min-w-0" role="tabpanel">
         {activeTab === "miembros" && (
           <MembersTab
+            groupId={group.id}
+            currentUserId={userId}
+            currentRole={membership.rol}
+          />
+        )}
+
+        {activeTab === "usuarios-app" && canReviewAppUsers && (
+          <AppUsersTab
+            groupId={group.id}
+            currentUserId={userId}
+            currentRole={membership.rol}
+          />
+        )}
+
+        {activeTab === "directiva" && (
+          <BoardTermsTab
             groupId={group.id}
             currentUserId={userId}
             currentRole={membership.rol}
@@ -420,11 +501,39 @@ export function AdminDashboard() {
           />
         )}
 
+        {activeTab === "mi_estado" && (
+          <TreasuryTab
+            groupId={group.id}
+            currentUserId={userId}
+            currentRole={membership.rol}
+            viewMode="member"
+          />
+        )}
+
         {activeTab === "tesoreria" && (
           <TreasuryTab
             groupId={group.id}
             currentUserId={userId}
             currentRole={membership.rol}
+            viewMode={isBoardFinance ? "cuotas" : "member"}
+          />
+        )}
+
+        {activeTab === "multas" && isBoardFinance && (
+          <TreasuryTab
+            groupId={group.id}
+            currentUserId={userId}
+            currentRole={membership.rol}
+            viewMode="multas"
+          />
+        )}
+
+        {activeTab === "estado_cuenta" && isBoardFinance && (
+          <TreasuryTab
+            groupId={group.id}
+            currentUserId={userId}
+            currentRole={membership.rol}
+            viewMode="estado_cuenta"
           />
         )}
 
@@ -436,7 +545,11 @@ export function AdminDashboard() {
         )}
 
         {activeTab === "comunicados" && (
-          <AnnouncementsTab groupId={group.id} currentUserId={userId} />
+          <AnnouncementsTab
+            groupId={group.id}
+            currentUserId={userId}
+            currentRole={membership.rol}
+          />
         )}
 
         {activeTab === "reuniones" && (
@@ -448,6 +561,7 @@ export function AdminDashboard() {
           />
         )}
       </div>
+    </div>
     </div>
   );
 }

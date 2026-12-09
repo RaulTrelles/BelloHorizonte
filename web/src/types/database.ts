@@ -16,6 +16,7 @@ export interface EmergencyPhone {
   nombre: string;
   numero: string;
   tipo?: string;
+  detalle?: string;
 }
 
 export interface BoardMember {
@@ -183,6 +184,16 @@ export interface MeetingAttendanceRow {
   updated_at: string;
 }
 
+export interface MeetingRosterAttendanceEntry {
+  roster_id: string;
+  nombre: string;
+  cargo: string;
+  es_directiva: boolean;
+  respuesta: AttendanceResponse;
+  estado_asistencia: AttendanceRealStatus;
+  updated_at: string | null;
+}
+
 export interface RecordingRow {
   id: string;
   meeting_id: string;
@@ -234,11 +245,15 @@ export interface MinuteSignatureRow {
 
 export interface DirectoryEntry {
   membership_id: string;
-  user_id: string;
+  user_id: string | null;
   nombre: string;
   rol: MemberRole;
   etiqueta_rol: string;
   es_directiva: boolean;
+  direccion?: string | null;
+  telefono?: string | null;
+  fecha_desde?: string | null;
+  fecha_hasta?: string | null;
 }
 
 export interface RosterRow {
@@ -254,6 +269,8 @@ export interface RosterRow {
   linked_user_id: string | null;
   linked_at: string | null;
   estado: "activo" | "retirado";
+  fecha_desde?: string | null;
+  fecha_hasta?: string | null;
   created_at: string;
 }
 
@@ -313,6 +330,8 @@ export interface ProjectProgressRow {
   estado: ProjectStatus;
   avance_porcentaje: number;
   meta_recaudacion: number;
+  meta_dinamica?: boolean;
+  costo_servicio: number;
   recaudado_cuotas: number;
   monto_recaudado_manual: number;
   total_recaudado: number;
@@ -378,6 +397,7 @@ export interface AccountStatementRow {
   estado: string;
   fecha_vencimiento: string | null;
   created_at: string;
+  fecha_referencia?: string | null;
 }
 
 export interface AttendanceFineRow {

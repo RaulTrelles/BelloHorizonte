@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -18,18 +19,22 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   getLastGoogleEmail,
   isSyntheticPhoneEmail,
-  joinGroupByCode,
   normalizePeruPhoneDigits,
+  requestGroupAccessByDni,
+  requestPasswordResetByEmail,
   resolveAuthEmail,
   signInWithEmail,
   signInWithGoogle,
   signOutUser,
   signUpWithEmail,
+  validateDniRegistrationPrecheck,
 } from '../services/belloHorizonteApi';
 
 type AuthMode = 'login' | 'join';
 
 const MIN_PASSWORD_LENGTH = 8;
+const MAX_JOIN_ATTEMPTS = 3;
+const FAILED_ATTEMPTS_STORAGE_KEY = 'bh_join_failed_attempts_v1';
 
 interface JoinScreenProps {
   /** Si el usuario ya inició sesión (ej. con Google o celular) pero aún no tiene membresía */
@@ -51,7 +56,8 @@ export function JoinScreen({
   const [loginIdentifier, setLoginIdentifier] = useState<string>('');
   const [optionalEmail, setOptionalEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
-  const [codigo, setCodigo] = useState<string>('');
+  const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [dni, setDni] = useState<string>('');
   const [nombre, setNombre] = useState<string>(initialName?.trim() ?? '');
   const [telefono, setTelefono] = useState<string>('+51 ');
   const [direccionLote, setDireccionLote] = useState<string>('');
@@ -59,6 +65,8 @@ export function JoinScreen({
 
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [googleLoading, setGoogleLoading] = useState<boolean>(false);
+  const [resettingPassword, setResettingPassword] = useState<boolean>(false);
+  const [failedAttempts, setFailedAttempts] = useState<number>(0);
   const [lastGoogleEmail, setLastGoogleEmail] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -69,6 +77,16 @@ export function JoinScreen({
         setLastGoogleEmail(saved);
       }
     });
+    AsyncStorage.getItem(FAILED_ATTEMPTS_STORAGE_KEY)
+      .then((raw) => {
+        if (active && raw) {
+          const parsed = Number(raw);
+          if (!Number.isNaN(parsed) && parsed > 0) {
+            setFailedAttempts(parsed);
+          }
+        }
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -101,6 +119,50 @@ export function JoinScreen({
     }
   };
 
+  const recordFailedJoinAttempt = async (reason: string): Promise<void> => {
+    const next = failedAttempts + 1;
+    setFailedAttempts(next);
+    await AsyncStorage.setItem(FAILED_ATTEMPTS_STORAGE_KEY, String(next)).catch(() => {});
+    if (next >= MAX_JOIN_ATTEMPTS) {
+      const lockMsg = `${reason}\n\nSuperaste el máximo de ${MAX_JOIN_ATTEMPTS} intentos fallidos. El registro quedó bloqueado por seguridad. Por favor coordina directamente con el/la Presidente de la asociación o la Tesorería.`;
+      setErrorMsg(lockMsg);
+      Alert.alert('Registro bloqueado', lockMsg);
+    } else {
+      const remaining = MAX_JOIN_ATTEMPTS - next;
+      const warnMsg = `${reason}\n\nIntento ${next} de ${MAX_JOIN_ATTEMPTS}. Si insistes más de ${MAX_JOIN_ATTEMPTS} veces, el registro se bloqueará y deberás coordinar con el/la Presidente de la asociación o la Tesorería (te queda${remaining === 1 ? '' : 'n'} ${remaining} intento${remaining === 1 ? '' : 's'}).`;
+      setErrorMsg(warnMsg);
+      Alert.alert('No se pudo validar tu registro', warnMsg);
+    }
+  };
+
+  const handleForgotPassword = async (): Promise<void> => {
+    const trimmed = loginIdentifier.trim();
+    if (!trimmed || !trimmed.includes('@')) {
+      Alert.alert(
+        'Recuperar contraseña',
+        'Si te registraste con correo electrónico, escríbelo en la casilla superior y vuelve a pulsar "¿Olvidaste tu contraseña?".\n\nSi te registraste solo con tu número de celular (sin correo), coordina con el Administrador o la Presidenta para que restablezca tu clave desde Usuarios de la App.'
+      );
+      return;
+    }
+    setResettingPassword(true);
+    try {
+      await requestPasswordResetByEmail(trimmed);
+      Alert.alert(
+        'Enlace enviado',
+        `Se envió un enlace de recuperación a ${trimmed}. Revisa tu bandeja de entrada o spam.`
+      );
+    } catch (err) {
+      Alert.alert(
+        'No se pudo enviar',
+        err instanceof Error
+          ? err.message
+          : 'Verifica tu correo o coordina con el Administrador o la Presidenta.'
+      );
+    } finally {
+      setResettingPassword(false);
+    }
+  };
+
   const handleSubmit = async (): Promise<void> => {
     setErrorMsg(null);
 
@@ -114,20 +176,34 @@ export function JoinScreen({
         await signInWithEmail(loginIdentifier, password);
         await onAuthCompleted();
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : 'No se pudo iniciar sesión.');
+        const msg = err instanceof Error ? err.message : 'No se pudo iniciar sesión.';
+        setErrorMsg(msg);
+        Alert.alert('Error al iniciar sesión', msg);
       } finally {
         setSubmitting(false);
       }
       return;
     }
 
-    // Validaciones para "Unirme con código" / completar ingreso a cuadra
-    if (!codigo.trim()) {
-      setErrorMsg('Ingresa el código de invitación de tu cuadra (ej. BH-2026).');
+    if (failedAttempts >= MAX_JOIN_ATTEMPTS) {
+      const lockMsg = `Registro bloqueado por exceder ${MAX_JOIN_ATTEMPTS} intentos fallidos. Debes coordinar con el/la Presidente de la asociación o la Tesorería.`;
+      setErrorMsg(lockMsg);
+      Alert.alert('Registro bloqueado', lockMsg);
+      return;
+    }
+
+    // Validaciones para solicitud de acceso con DNI del Padrón Oficial
+    const cleanDni = dni.replace(/\D/g, '');
+    if (cleanDni.length !== 8) {
+      setErrorMsg('Ingresa tu DNI válido de 8 dígitos (debe figurar en el Padrón Oficial).');
       return;
     }
     if (!nombre.trim()) {
-      setErrorMsg('Ingresa tu nombre completo (la autoría es visible en alertas).');
+      setErrorMsg('Ingresa tu nombre completo (visible en alertas y padrón).');
+      return;
+    }
+    if (!direccionLote.trim()) {
+      setErrorMsg('Ingresa tu dirección / Manzana y Lote (obligatorio).');
       return;
     }
 
@@ -165,6 +241,19 @@ export function JoinScreen({
     setSubmitting(true);
     try {
       if (!isJoinOnly) {
+        // Pre-validación antes de crear cuenta en auth.users (celular, correo, DNI en padrón y nombre)
+        const precheck = await validateDniRegistrationPrecheck({
+          dni: cleanDni,
+          nombre,
+          telefono: telefono.trim(),
+          email: trimmedOptionalEmail,
+        });
+        if (!precheck.ok) {
+          await recordFailedJoinAttempt(precheck.message);
+          setSubmitting(false);
+          return;
+        }
+
         // Si el vecino dejó vacío el correo, usamos su celular como identificador sintético sin costo SMS
         const authEmail = resolveAuthEmail(trimmedOptionalEmail || normalizedDigits);
         const result = await signUpWithEmail(authEmail, password, nombre);
@@ -175,8 +264,8 @@ export function JoinScreen({
             Alert.alert(
               'Confirma tu cuenta',
               trimmedOptionalEmail
-                ? 'Te enviamos un enlace de confirmación a tu correo. Luego inicia sesión e ingresa el código de tu cuadra.'
-                : 'No se pudo iniciar sesión automáticamente. Verifica tus datos o inicia sesión con tu celular y contraseña.'
+                ? 'Te enviamos un enlace de confirmación a tu correo. Luego inicia sesión y solicita acceso con tu DNI.'
+                : 'El número de celular ya está registrado o la contraseña no coincide. Inicia sesión o usa "¿Olvidaste tu contraseña?".'
             );
             setMode('login');
             setSubmitting(false);
@@ -185,21 +274,31 @@ export function JoinScreen({
         }
       }
 
-      await joinGroupByCode({
-        codigo,
+      await requestGroupAccessByDni({
+        dni: cleanDni,
         nombre,
         telefono: telefono.trim(),
         consentimiento: true,
-        direccionLote,
+        direccionLote: direccionLote.trim(),
       });
 
+      await AsyncStorage.removeItem(FAILED_ATTEMPTS_STORAGE_KEY).catch(() => {});
+      setFailedAttempts(0);
       await onAuthCompleted();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'No se pudo completar el registro.';
-      if (msg.includes('INVALID_GROUP_CODE')) {
-        setErrorMsg('Código de cuadra inválido. Pide el código vigente a un administrador.');
+      if (msg.includes('ROSTER_DNI_NOT_FOUND')) {
+        await recordFailedJoinAttempt(
+          'Tu DNI no figura en el Padrón Oficial. Solicita a la Presidenta, Tesorera o Administrador que te registre primero.'
+        );
+      } else if (msg.includes('ROSTER_ALREADY_LINKED')) {
+        await recordFailedJoinAttempt('Este DNI ya está vinculado a otra cuenta de vecino.');
+      } else if (msg.toLowerCase().includes('already registered')) {
+        await recordFailedJoinAttempt(
+          'Este celular o correo ya se encuentra registrado en otra cuenta.'
+        );
       } else {
-        setErrorMsg(msg);
+        await recordFailedJoinAttempt(msg);
       }
     } finally {
       setSubmitting(false);
@@ -250,10 +349,10 @@ export function JoinScreen({
           <View style={styles.brandHeader}>
             <Text style={styles.subtitle}>
               {isJoinOnly
-                ? `Sesión iniciada con ${visibleAccountLabel}. Completa tus datos y el código de tu cuadra para solicitar acceso.`
+                ? `Sesión iniciada con ${visibleAccountLabel}. Completa tu DNI, celular y lote para solicitar acceso.`
                 : mode === 'login'
                   ? 'Inicia sesión para recibir alertas comunitarias y gestionar reuniones.'
-                  : 'Regístrate con el código de tu cuadra para solicitar aprobación de la directiva.'}
+                  : 'Regístrate con tu DNI del Padrón Oficial para solicitar aprobación de la directiva.'}
             </Text>
           </View>
 
@@ -278,7 +377,7 @@ export function JoinScreen({
                 }}
               >
                 <Text style={[styles.modeTabText, mode === 'join' && styles.modeTabTextActive]}>
-                  Unirme con código
+                  Solicitar acceso
                 </Text>
               </Pressable>
             </View>
@@ -337,27 +436,49 @@ export function JoinScreen({
                 />
 
                 <Text style={styles.label}>Contraseña</Text>
-                <TextInput
-                  style={styles.input}
-                  value={password}
-                  onChangeText={setPassword}
-                  placeholder={`Mínimo ${MIN_PASSWORD_LENGTH} caracteres`}
-                  secureTextEntry
-                />
+                <View style={{ flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: '#D1D5DB', borderRadius: 10, backgroundColor: '#FFFFFF' }}>
+                  <TextInput
+                    style={[styles.input, { flex: 1, borderWidth: 0, marginBottom: 0 }]}
+                    value={password}
+                    onChangeText={setPassword}
+                    placeholder={`Mínimo ${MIN_PASSWORD_LENGTH} caracteres`}
+                    secureTextEntry={!showPassword}
+                  />
+                  <Pressable
+                    onPress={() => setShowPassword((v) => !v)}
+                    style={{ paddingHorizontal: 12, paddingVertical: 10 }}
+                    accessibilityLabel={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#1E3A8A' }}>
+                      {showPassword ? '🙈 Ocultar' : '👁 Ver'}
+                    </Text>
+                  </Pressable>
+                </View>
+                <Pressable
+                  onPress={handleForgotPassword}
+                  disabled={resettingPassword || isBusy}
+                  style={{ alignSelf: 'flex-end', paddingVertical: 4 }}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: '#1E3A8A' }}>
+                    {resettingPassword
+                      ? 'Enviando enlace...'
+                      : '¿Olvidaste tu contraseña?'}
+                  </Text>
+                </Pressable>
               </>
             )}
 
-            {/* Campos de Registro ("Unirme con código" o completar registro tras Google) */}
+            {/* Campos de Registro ("Solicitar acceso con DNI" o completar registro tras Google) */}
             {(isJoinOnly || mode === 'join') && (
               <>
-                <Text style={styles.label}>Código de invitación de cuadra</Text>
+                <Text style={styles.label}>DNI / Documento de identidad (8 dígitos — obligatorio)</Text>
                 <TextInput
                   style={[styles.input, styles.codeInput]}
-                  value={codigo}
-                  onChangeText={(t) => setCodigo(t.toUpperCase())}
-                  placeholder="Ej. BH-2026"
-                  autoCapitalize="characters"
-                  autoCorrect={false}
+                  value={dni}
+                  onChangeText={(t) => setDni(t.replace(/\D/g, '').slice(0, 8))}
+                  placeholder="Ej. 73681099"
+                  keyboardType="number-pad"
+                  maxLength={8}
                 />
 
                 <Text style={styles.label}>Nombre completo (visible en alertas)</Text>
@@ -394,17 +515,28 @@ export function JoinScreen({
                     />
 
                     <Text style={styles.label}>Contraseña</Text>
-                    <TextInput
-                      style={styles.input}
-                      value={password}
-                      onChangeText={setPassword}
-                      placeholder={`Mínimo ${MIN_PASSWORD_LENGTH} caracteres`}
-                      secureTextEntry
-                    />
+                    <View style={{ flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: '#D1D5DB', borderRadius: 10, backgroundColor: '#FFFFFF' }}>
+                      <TextInput
+                        style={[styles.input, { flex: 1, borderWidth: 0, marginBottom: 0 }]}
+                        value={password}
+                        onChangeText={setPassword}
+                        placeholder={`Mínimo ${MIN_PASSWORD_LENGTH} caracteres`}
+                        secureTextEntry={!showPassword}
+                      />
+                      <Pressable
+                        onPress={() => setShowPassword((v) => !v)}
+                        style={{ paddingHorizontal: 12, paddingVertical: 10 }}
+                        accessibilityLabel={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: '#1E3A8A' }}>
+                          {showPassword ? '🙈 Ocultar' : '👁 Ver'}
+                        </Text>
+                      </Pressable>
+                    </View>
                   </>
                 )}
 
-                <Text style={styles.label}>Manzana / Lote o Casa (opcional)</Text>
+                <Text style={styles.label}>Dirección / Manzana y Lote (obligatorio)</Text>
                 <TextInput
                   style={styles.input}
                   value={direccionLote}

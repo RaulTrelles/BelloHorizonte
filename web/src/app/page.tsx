@@ -2,24 +2,20 @@ import Link from "next/link";
 import {
   MapPin,
   ShieldAlert,
-  Users,
   ArrowRight,
   PhoneCall,
   FileCheck2,
+  Sparkles,
+  CheckCircle2,
+  Smartphone,
 } from "lucide-react";
 import { createSupabasePublicClient } from "@/lib/supabase";
-import {
-  DEFAULT_ANNOUNCEMENTS,
-  DEFAULT_ASSOCIATION_INFO,
-} from "@/lib/defaults";
+import { DEFAULT_ASSOCIATION_INFO } from "@/lib/defaults";
 import type {
-  AnnouncementRow,
   AssociationInfoRow,
-  BoardMember,
   EmergencyPhone,
 } from "@/types/database";
 import { EmergencyBar } from "@/components/EmergencyBar";
-import { AnnouncementsBoard } from "@/components/AnnouncementsBoard";
 import { AndroidGuideSection } from "@/components/AndroidGuideSection";
 
 export const dynamic = "force-dynamic";
@@ -38,49 +34,23 @@ function parseEmergencyPhones(raw: unknown): EmergencyPhone[] {
     : DEFAULT_ASSOCIATION_INFO.telefonos_emergencia;
 }
 
-function parseDirectiva(raw: unknown): BoardMember[] {
-  if (!Array.isArray(raw)) return DEFAULT_ASSOCIATION_INFO.directiva;
-  const parsed = raw.filter(
-    (item): item is BoardMember =>
-      typeof item === "object" &&
-      item !== null &&
-      typeof (item as BoardMember).cargo === "string" &&
-      typeof (item as BoardMember).nombre === "string"
-  );
-  return parsed.length > 0 ? parsed : DEFAULT_ASSOCIATION_INFO.directiva;
-}
-
 async function loadPublicPortalData(): Promise<{
   info: AssociationInfoRow;
-  announcements: AnnouncementRow[];
 }> {
   const supabase = createSupabasePublicClient();
   if (!supabase) {
-    return {
-      info: DEFAULT_ASSOCIATION_INFO,
-      announcements: DEFAULT_ANNOUNCEMENTS,
-    };
+    return { info: DEFAULT_ASSOCIATION_INFO };
   }
 
   try {
-    const [infoRes, announcementsRes] = await Promise.all([
-      supabase
-        .from("association_info")
-        .select(
-          "id, group_id, titulo, descripcion, direccion, telefonos_emergencia, directiva, politica_privacidad_url, updated_at"
-        )
-        .order("updated_at", { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-      supabase
-        .from("announcements")
-        .select(
-          "id, group_id, author_id, titulo, contenido, prioridad, publicado, published_at, adjunto_url, adjunto_tipo, adjunto_nombre, created_at"
-        )
-        .eq("publicado", true)
-        .order("published_at", { ascending: false })
-        .limit(12),
-    ]);
+    const infoRes = await supabase
+      .from("association_info")
+      .select(
+        "id, group_id, titulo, descripcion, direccion, telefonos_emergencia, directiva, politica_privacidad_url, updated_at"
+      )
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
     const info: AssociationInfoRow = infoRes.data
       ? {
@@ -94,115 +64,163 @@ async function loadPublicPortalData(): Promise<{
           telefonos_emergencia: parseEmergencyPhones(
             infoRes.data.telefonos_emergencia
           ),
-          directiva: parseDirectiva(infoRes.data.directiva),
+          directiva: DEFAULT_ASSOCIATION_INFO.directiva,
           politica_privacidad_url:
             infoRes.data.politica_privacidad_url || "/privacidad",
           updated_at: infoRes.data.updated_at,
         }
       : DEFAULT_ASSOCIATION_INFO;
 
-    const announcements: AnnouncementRow[] =
-      !announcementsRes.error && announcementsRes.data
-        ? (announcementsRes.data as AnnouncementRow[])
-        : DEFAULT_ANNOUNCEMENTS;
-
-    return { info, announcements };
+    return { info };
   } catch {
-    return {
-      info: DEFAULT_ASSOCIATION_INFO,
-      announcements: DEFAULT_ANNOUNCEMENTS,
-    };
+    return { info: DEFAULT_ASSOCIATION_INFO };
   }
 }
 
 export default async function HomePage() {
-  const { info, announcements } = await loadPublicPortalData();
+  const { info } = await loadPublicPortalData();
 
   return (
     <div>
-      {/* Hero Institucional */}
-      <section className="relative overflow-hidden bg-gradient-to-br from-brand-950 via-brand-900 to-brand-800 text-white">
-        <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
-          <div className="grid items-center gap-10 lg:grid-cols-12">
-            <div className="lg:col-span-7">
-              <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3.5 py-1 text-xs font-semibold uppercase tracking-wider text-brand-100">
-                <ShieldAlert className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-                Portal Vecinal Oficial · Perú
-              </span>
-              <h1 className="mt-4 text-3xl font-extrabold tracking-tight sm:text-5xl">
-                {info.titulo}
+      {/* Hero Comercial e Inspirador con Glassmorphism y Foto Oficial de la App */}
+      <section className="relative flex items-center overflow-hidden bg-gradient-to-br from-slate-950 via-brand-950 to-brand-900 text-white lg:min-h-[calc(100vh-4rem)]">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 right-0 h-96 w-96 rounded-full bg-amber-400/20 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-24 -left-16 h-96 w-96 rounded-full bg-sky-400/20 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-1/2 h-72 w-72 -translate-x-1/2 -translate-y-1/2 rounded-full bg-brand-400/10 blur-3xl"
+        />
+
+        <div className="relative mx-auto w-full max-w-[1680px] px-4 py-5 sm:px-6 sm:py-6 lg:px-10 lg:py-4">
+          <div className="grid items-center gap-6 lg:grid-cols-12 lg:gap-10">
+            {/* Columna izquierda (abajo en móvil, izquierda en escritorio): Mensaje comercial e inspirador */}
+            <div className="order-2 rounded-3xl border border-white/15 bg-white/[0.06] p-6 shadow-2xl shadow-black/30 backdrop-blur-xl sm:p-8 lg:order-1 lg:col-span-8 lg:p-9">
+              <div className="inline-flex items-center gap-2 rounded-full border border-amber-300/35 bg-amber-400/15 px-3.5 py-1 text-xs font-semibold uppercase tracking-wider text-amber-200 backdrop-blur-md">
+                <Sparkles className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                Un mejor horizonte, juntos · {info.titulo}
+              </div>
+
+              <h1 className="mt-4 text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl lg:text-5xl">
+                Tu comunidad{" "}
+                <span className="bg-gradient-to-r from-amber-200 via-amber-300 to-sky-200 bg-clip-text text-transparent">
+                  segura, unida y transparente
+                </span>{" "}
+                en todo momento
               </h1>
-              <p className="mt-4 max-w-2xl text-base leading-relaxed text-brand-100 sm:text-lg">
+
+              <p className="mt-3 max-w-2xl text-sm leading-relaxed text-brand-100/95 sm:text-base">
                 {info.descripcion}
               </p>
 
               {info.direccion && (
-                <p className="mt-4 inline-flex items-center gap-2 text-sm text-brand-200">
-                  <MapPin className="h-4 w-4 text-brand-300" aria-hidden="true" />
+                <p className="mt-2.5 inline-flex items-center gap-2 text-xs font-medium text-brand-200 sm:text-sm">
+                  <MapPin className="h-4 w-4 text-amber-300" aria-hidden="true" />
                   {info.direccion}
                 </p>
               )}
 
-              <div className="mt-8 flex flex-wrap gap-3">
-                <a
-                  href="#emergencias"
-                  className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-red-950/30 transition hover:bg-red-700"
-                >
-                  <PhoneCall className="h-4 w-4" aria-hidden="true" />
-                  Números de Emergencia
-                </a>
-                <a
-                  href="#app-android"
-                  className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-brand-900 shadow transition hover:bg-brand-50"
-                >
-                  Instalar App Alarma Vecinal
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </a>
+              {/* Beneficios clave */}
+              <div className="mt-5 grid gap-3 sm:grid-cols-3">
+                <div className="rounded-2xl border border-white/15 bg-white/[0.07] p-3.5 shadow-lg shadow-black/20 backdrop-blur-lg transition hover:border-white/25 hover:bg-white/[0.11]">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-red-300">
+                    <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+                    Alerta en 1 toque
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-brand-100/90">
+                    Sirena fuerte por altavoz en celulares vecinos incluso en silencio.
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-white/15 bg-white/[0.07] p-3.5 shadow-lg shadow-black/20 backdrop-blur-lg transition hover:border-white/25 hover:bg-white/[0.11]">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    Cuentas claras
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-brand-100/90">
+                    Cuotas, conceptos, recibos y estado de cuenta individual al día.
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-white/15 bg-white/[0.07] p-3.5 shadow-lg shadow-black/20 backdrop-blur-lg transition hover:border-white/25 hover:bg-white/[0.11]">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-sky-300">
+                    <Smartphone className="h-4 w-4" aria-hidden="true" />
+                    Asambleas y Actas
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-brand-100/90">
+                    Asistencia, acuerdos y actas oficiales verificables en PDF.
+                  </p>
+                </div>
+              </div>
+
+              {/* CTAs principales */}
+              <div className="mt-5 flex flex-wrap gap-3">
                 <Link
                   href="/admin"
-                  className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/20"
+                  className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 text-sm font-bold text-slate-950 shadow-lg shadow-amber-950/30 transition hover:bg-amber-300"
                 >
-                  Panel Directiva
+                  Ingresar al Portal Vecinal
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </Link>
+                <a
+                  href="/downloads/bello-horizonte.apk"
+                  download="bello-horizonte.apk"
+                  className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/15 px-5 py-2.5 text-sm font-semibold text-white shadow backdrop-blur-md transition hover:bg-white/25"
+                >
+                  Instalar App Android
+                </a>
+                <a
+                  href="#emergencias"
+                  className="inline-flex items-center gap-2 rounded-xl border border-red-400/50 bg-red-600/85 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-md transition hover:bg-red-600"
+                >
+                  <PhoneCall className="h-4 w-4" aria-hidden="true" />
+                  Emergencias
+                </a>
+              </div>
+
+              <div className="mt-4">
+                <Link
+                  href="/privacidad"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-200 transition hover:text-white"
+                >
+                  <FileCheck2 className="h-4 w-4 text-emerald-300" aria-hidden="true" />
+                  Protegido bajo Ley N.° 29733 · Ver Política de Privacidad →
                 </Link>
               </div>
             </div>
 
-            <div className="lg:col-span-5">
-              <div className="rounded-2xl border border-white/15 bg-white/10 p-6 backdrop-blur-sm">
-                <h2 className="text-sm font-semibold uppercase tracking-wider text-brand-200">
-                  Sistema de Seguridad Comunitaria
-                </h2>
-                <ul className="mt-4 space-y-3 text-sm text-brand-50">
-                  <li className="flex items-start gap-3">
-                    <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-red-400" />
-                    <span>
-                      <strong>Alerta inmediata:</strong> sirena fuerte por
-                      altavoz en celulares Android de vecinos activos.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-3">
-                    <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-amber-300" />
-                    <span>
-                      <strong>Control vecinal:</strong> acceso validado por la
-                      directiva con código de invitación y aprobación manual.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-3">
-                    <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
-                    <span>
-                      <strong>Privacidad Ley 29733:</strong> ubicación enviada
-                      solo al disparar una alerta y retención máxima de 90 días.
-                    </span>
-                  </li>
-                </ul>
-                <div className="mt-5 border-t border-white/15 pt-4">
-                  <Link
-                    href="/privacidad"
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-200 transition hover:text-white"
-                  >
-                    <FileCheck2 className="h-4 w-4" aria-hidden="true" />
-                    Ver Política de Privacidad y Eliminación de Cuenta →
-                  </Link>
+            {/* Columna derecha (arriba en móvil, derecha en escritorio): Foto oficial de la App en marco Glassmorphism */}
+            <div className="order-1 flex flex-col items-center pb-4 lg:order-2 lg:col-span-4 lg:pb-0">
+              <div className="relative w-full max-w-[270px] sm:max-w-[300px] xl:max-w-[325px]">
+                {/* Marco visual Glassmorphism del teléfono */}
+                <div className="rounded-[2.4rem] border border-white/25 bg-white/[0.08] p-2 shadow-2xl shadow-black/60 backdrop-blur-2xl">
+                  <div className="overflow-hidden rounded-[1.95rem] border border-white/15 bg-slate-900">
+                    <img
+                      src="/images/hero-bello-horizonte.png"
+                      alt="App Oficial Asociación Bello Horizonte — Un mejor horizonte, juntos"
+                      className="h-auto w-full object-cover"
+                    />
+                  </div>
+                </div>
+
+                {/* Badge flotante Glassmorphism con el ícono oficial de la app */}
+                <div className="absolute -bottom-3 -left-3 flex items-center gap-3 rounded-2xl border border-white/25 bg-slate-900/70 p-2.5 shadow-xl backdrop-blur-xl">
+                  <img
+                    src="/images/app-icon.png"
+                    alt="Ícono Bello Horizonte"
+                    className="h-10 w-10 rounded-xl shadow"
+                  />
+                  <div>
+                    <p className="text-xs font-extrabold text-white">
+                      App Bello Horizonte
+                    </p>
+                    <p className="text-[11px] font-medium text-amber-300">
+                      Alarma · Comunicados · Actas
+                    </p>
+                  </div>
                 </div>
               </div>
             </div>
@@ -213,55 +231,8 @@ export default async function HomePage() {
       {/* Números de Emergencia */}
       <EmergencyBar phones={info.telefonos_emergencia} />
 
-      {/* Tablón de Comunicados */}
-      <AnnouncementsBoard announcements={announcements} />
-
-      {/* Guía de App Android y Permisos de Batería */}
+      {/* Guía de App Android */}
       <AndroidGuideSection />
-
-      {/* Directiva Vecinal */}
-      <section
-        id="directiva"
-        aria-labelledby="directiva-heading"
-        className="border-t border-slate-200 bg-white py-14"
-      >
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-          <div className="mb-8 flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
-            <div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-700">
-                <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                Organización Vecinal
-              </span>
-              <h2
-                id="directiva-heading"
-                className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl"
-              >
-                Directiva y Administradores de Seguridad
-              </h2>
-            </div>
-            <p className="text-sm text-slate-600">
-              Responsables de aprobar nuevos vecinos y mantener el orden
-              comunitario.
-            </p>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {info.directiva.map((member, idx) => (
-              <div
-                key={`${member.cargo}-${idx}`}
-                className="rounded-2xl border border-slate-200 bg-slate-50/70 p-5"
-              >
-                <p className="text-xs font-semibold uppercase tracking-wide text-brand-700">
-                  {member.cargo}
-                </p>
-                <p className="mt-2 text-base font-bold text-slate-900">
-                  {member.nombre}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
     </div>
   );
 }

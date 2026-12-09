@@ -33,6 +33,17 @@
 | BH-024 | Añadir botón gratuito "Compartir alerta por WhatsApp" (`wa.me`) y prueba local de alarma en App Android | `android-developer` | `DONE` | BH-022 |
 | BH-025 | Ajustes UX/Roles Android: restringir "Probar alarma local" y "Simular alerta" solo a `admin`; menú superior unificado (Login / Permisos / Salir) | `android-developer` | `DONE` | BH-024 |
 | BH-026 | Login dual (Correo + Google OAuth) en App Android y Portal Web vía Supabase Auth (`pe.bellohorizonte.alarma://auth-callback`) | `android-developer` + `frontend-developer` | `DONE` | Credenciales Google OAuth en Supabase |
+| BH-027 | Crear RPC transaccional para eliminar una ficha del padrón solo si no tiene deudas/pagos ni historial que se borraría en cascada | `database-engineer` | `DONE` | BH-020, BH-050 |
+| BH-028 | Unificar la lista de vecinos y padrón; ubicar altas/importación arriba y agregar edición/eliminación segura por fila | `frontend-developer` | `DONE` | BH-027 |
+| BH-029 | Reemplazar diálogos nativos de vecinos/padrón por formularios del portal y explicar errores de RPC no disponible | `frontend-developer` | `DONE` | BH-028 |
+| BH-080 | Aplicar en orden las 8 migraciones pendientes de Supabase y verificar historial/RLS | `database-engineer` | `DONE` | BH-020 + autorización del usuario |
+| BH-081 | Separar Junta Directiva por Períodos en una opción/página propia del menú | `frontend-developer` | `DONE` | BH-080 |
+| BH-082 | Crear mantenimiento separado de usuarios de la app para revocar/reactivar acceso, enviar enlace de recuperación y cambiar directamente la contraseña sin enviar correo, con autorización de administrador validada por Edge Function | `frontend-developer` + `backend-developer` | `IN_PROGRESS` | BH-080 |
+| BH-083 | Retirar acceso de la membresía de app duplicada aparente y conservar su ficha del padrón, tras verificar la membresía exacta con una sesión administrativa | `frontend-developer` | `TODO` | Verificar identidad de la membresía |
+| BH-084 | Dar más espacio a la lista de asistencia y quitar el contenedor tipo tabla con scroll interno | `frontend-developer` | `DONE` | - |
+| BH-085 | Permitir vincular una cuenta activa con su ficha del padrón mediante el RPC existente, validando coincidencia de DNI y conservando asistencias/cargos | `frontend-developer` | `IN_PROGRESS` | BH-080 |
+| BH-086 | Mostrar en el Directorio a todos los vecinos activos del padrón, con la Junta Directiva primero y el resto en orden alfabético, exponiendo solo los datos autorizados | `frontend-developer` + `database-engineer` | `IN_PROGRESS` | BH-080 |
+| BH-087 | Permitir que miembros activos del grupo vean la asistencia del padrón por reunión (asistió, falta justificada o injustificada) y reflejarla en la impresión autenticada del acta; solo Tesorería/Presidencia/Admin la registra | `frontend-developer` + `database-engineer` | `IN_PROGRESS` | BH-080 |
 
 ---
 

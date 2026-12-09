@@ -161,32 +161,6 @@ export function AdminScreen({
         </View>
       ) : (
         <>
-          {/* Código de invitación */}
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Código de Invitación de la Cuadra</Text>
-            <Text selectable style={styles.codeDisplay}>
-              {inviteCode || '---'}
-            </Text>
-            <View style={styles.codeActions}>
-              <Pressable
-                style={styles.whatsappBtn}
-                onPress={handleShareInviteWhatsApp}
-                disabled={!inviteCode}
-              >
-                <Text style={styles.whatsappBtnText}>Compartir por WhatsApp</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.regenBtn, regenerating && styles.disabled]}
-                onPress={handleRegenerateCode}
-                disabled={regenerating}
-              >
-                <Text style={styles.regenBtnText}>
-                  {regenerating ? 'Regenerando...' : 'Regenerar código'}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-
           {/* Solicitudes pendientes */}
           <View style={styles.card}>
             <Text style={styles.cardTitle}>

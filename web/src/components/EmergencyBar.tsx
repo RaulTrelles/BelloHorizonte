@@ -64,7 +64,7 @@ export function EmergencyBar({ phones }: EmergencyBarProps) {
         </p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {phones.map((item, idx) => {
           const { card, badge, number, Icon } = getStyleByTipo(item.tipo);
           return (
@@ -94,6 +94,11 @@ export function EmergencyBar({ phones }: EmergencyBarProps) {
                 >
                   {item.numero}
                 </p>
+                {item.detalle && (
+                  <p className="mt-1 text-xs font-medium text-slate-600">
+                    {item.detalle}
+                  </p>
+                )}
               </div>
             </a>
           );

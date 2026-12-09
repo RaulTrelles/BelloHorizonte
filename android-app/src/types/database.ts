@@ -230,11 +230,32 @@ export interface MeetingDetailsBundle {
 // Expansión v2: Directorio (Nombre + Cargo/Vecino), Proyectos y Mi Estado de Cuenta
 export interface DirectoryEntry {
   membership_id: string;
-  user_id: string;
+  user_id: string | null;
   nombre: string;
   rol: MembershipRole;
   etiqueta_rol: string;
   es_directiva: boolean;
+  direccion?: string | null;
+  telefono?: string | null;
+  fecha_desde?: string | null;
+  fecha_hasta?: string | null;
+}
+
+export interface RosterRecord {
+  id: string;
+  group_id: string;
+  apellidos_nombres: string;
+  manzana: string | null;
+  lote: string | null;
+  dni: string | null;
+  telefono: string | null;
+  correo: string | null;
+  rol_asignado: MembershipRole;
+  linked_user_id: string | null;
+  estado: 'activo' | 'retirado';
+  fecha_desde?: string | null;
+  fecha_hasta?: string | null;
+  created_at: string;
 }
 
 export interface ProjectProgressRecord {
@@ -245,6 +266,8 @@ export interface ProjectProgressRecord {
   estado: string;
   avance_porcentaje: number;
   meta_recaudacion: number;
+  meta_dinamica?: boolean;
+  costo_servicio: number;
   recaudado_cuotas: number;
   monto_recaudado_manual: number;
   total_recaudado: number;
@@ -264,4 +287,95 @@ export interface AccountStatementRecord {
   estado: string;
   fecha_vencimiento: string | null;
   created_at: string;
+  fecha_referencia?: string | null;
+}
+
+export interface ConceptCollectionSummaryRecord {
+  concept_key: string;
+  concept_title: string;
+  tipo: string;
+  monto_pagado: number;
+  pagados_count: number;
+  monto_pendiente: number;
+  morosos_count: number;
+}
+
+export interface ConceptDelinquentRecord {
+  concept_key: string;
+  concept_title: string;
+  tipo: string;
+  neighbor_key: string;
+  neighbor_name: string;
+  lote: string;
+  periodo_label: string;
+  monto_total: number;
+  monto_pagado: number;
+  saldo_pendiente: number;
+}
+
+export type FeeConceptType =
+  | 'cuota_ordinaria'
+  | 'cuota_extraordinaria'
+  | 'cuota_proyecto';
+
+export interface FeeConceptRecord {
+  id: string;
+  group_id: string;
+  project_id: string | null;
+  titulo: string;
+  tipo: FeeConceptType;
+  monto: number;
+  periodo: string | null;
+  fecha_vencimiento: string | null;
+  created_at: string;
+}
+
+export interface MemberChargeRecord {
+  id: string;
+  group_id: string;
+  user_id: string | null;
+  roster_id: string | null;
+  tipo_origen: 'cuota' | 'multa';
+  fee_concept_id: string | null;
+  fine_id: string | null;
+  descripcion: string;
+  monto_total: number;
+  monto_pagado: number;
+  estado: 'pendiente' | 'parcial' | 'pagado' | 'exonerado' | 'anulado';
+  fecha_vencimiento: string | null;
+  created_at: string;
+}
+
+export interface FineRateScheduleRecord {
+  id: string;
+  group_id: string;
+  vigente_desde: string;
+  vigente_hasta: string | null;
+  monto_dirigente: number;
+  monto_vecino: number;
+  acuerdo_referencia: string | null;
+  activo: boolean;
+  created_at: string;
+}
+
+export interface MeetingOverviewCountRecord {
+  meeting_id: string;
+  asistieron: number;
+  faltaron: number;
+  justificaron: number;
+  pendientes: number;
+  minute_id: string | null;
+  minute_estado: MinuteStatus | null;
+  minute_pdf_path: string | null;
+  agreements_count: number;
+}
+
+export interface MeetingRosterAttendanceEntry {
+  roster_id: string;
+  nombre: string;
+  cargo: string;
+  es_directiva: boolean;
+  respuesta: AttendanceResponse;
+  estado_asistencia: 'pendiente' | 'asistio' | 'falta_justificada' | 'falta_injustificada';
+  updated_at: string | null;
 }
